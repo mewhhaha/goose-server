@@ -40,3 +40,11 @@ jobs:
         run: |
           ./bench.sh --players 64 --seconds 3
           ./bench.sh --players 64 --seconds 3 --snapshot-hz 20
+      - name: Exercise authenticated QUIC and encrypted matches
+        if: matrix.backend == 'x64' && matrix.optimization == '-O2'
+        run: |
+          ./secure/setup.sh
+          ./secure/test.sh
+          ./secure/games.sh
+          python3 -B -Werror tests/games.py fps --secure --impaired --shared-world --snapshot-hz 60
+          python3 -B -Werror tests/games.py both --secure --gateways 2 --seconds 10 --outage

@@ -2,13 +2,13 @@
 
 ## Choose a network boundary
 
-Keep the raw UDP listener on loopback or a protected interface. **Traffic is plaintext.** A challenge checks return reachability. Matching the sender's IP, port, player handle, and random token helps exclude unrelated datagrams. Anyone who can observe or modify the path can see those values. The library provides neither confidentiality nor cryptographic integrity.
+Keep the raw UDP listener on loopback or a protected interface. **Traffic is plaintext.** A challenge checks return reachability. Matching the sender's IP, port, player handle, and random token helps exclude unrelated datagrams. Anyone who can observe or modify the path can see those values. The raw game socket provides neither confidentiality nor cryptographic integrity. The optional [encrypted transport](secure.md) protects the network leg using TLS 1.3 and QUIC DATAGRAM. Keep both local UDP legs isolated.
 
 For remote games, choose a path with authenticated encryption and an explicit admission policy.
 
 - For managed players, use an existing authenticated private network such as WireGuard. Bind the arena to its tunnel IP. Restrict the game port to that interface and approved sources in your firewall.
-- For public players, terminate an established secure datagram transport at a trusted edge. Keep the Goose socket private. Preserve datagram boundaries and map each connection to a distinct, stable UDP source address and port for the life of the match. A gateway multiplexing everyone through one UDP socket will fail admission.
-- For any untrusted player population, enforce identity and match authorization in the game or gateway. Use short-lived, single-use tickets bound to a player and match. The [optional ticket book](api.md#admit-authorized-players) issues one-time, in-memory grants. Distribute them over a protected channel and verify them before `accept()`. Avoid long-lived credentials and personal information in game traffic or logs. The tag example's shared version string admits anyone with reachability and a matching client.
+- For remote players, use the included [QUIC gateway](secure.md) or terminate another secure datagram transport at a trusted edge. Keep the Goose socket private. Preserve datagram boundaries and map each connection to a distinct, stable UDP source address and port for the life of the match. A gateway multiplexing everyone through one UDP socket will fail admission.
+- For any untrusted player population, enforce identity and match authorization in the game or gateway. Use short-lived, single-use tickets bound to a player and match. The [optional ticket book](api.md#admit-authorized-players) issues one-time, in-memory grants. Distribute them over a protected channel and verify them before `accept()`. Avoid long-lived credentials and personal information in game traffic or logs. All example games use a shared version string and admit anyone with reachability and a matching client.
 
 Answer a `Request` synchronously. If a database lookup would block the simulation, validate the ticket at the gateway or arrange for a bounded, already validated admission record to be available locally. Never accept position, score, elapsed time, client tick, or cooldown claims as authoritative. Cap rewind even for a player who deliberately delays probe replies.
 
@@ -50,6 +50,16 @@ docker build -f deploy/Dockerfile -t goose-arena:local build
 docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges goose-arena:local
 ```
 
+[match.Dockerfile](../deploy/match.Dockerfile) packages one headless match. Use `--build-arg GAME=rts` for the strategy server. The game listens on IPv4 loopback inside its container. In this example a gateway can join the same network namespace. Set up any public port mapping for the **encrypted gateway's UDP port only**. Never add keys, tokens or a virtual environment to a game image.
+
+```sh
+./build.sh examples/fps.goose examples/rts.goose
+docker build -f deploy/match.Dockerfile --build-arg GAME=fps -t goose-fps:local build
+docker run --rm --name range --read-only --cap-drop=ALL --security-opt=no-new-privileges goose-fps:local
+# In another terminal, run one bot inside the same namespace.
+docker exec range /match -- join 7777 5
+```
+
 ## Operating limits
 
 | Resource | Behavior |
@@ -73,3 +83,11 @@ Sample `game.stats()` and `game.timer` periodically. Use deltas for cumulative c
 - Compare `late_us`, `max_late_us`, and changes in `skipped` against your step budget. One 60 Hz step is 16.67 ms. Monitor slow handlers, CPU contention, and socket queueing separately.
 
 Before launch, test with representative gameplay, real client networks, your gateway, and expected concurrent matches. Run a drain and restart drill. The bundled tests exercise local networking and controlled impairments. They cannot establish Internet latency or production capacity for a particular game.
+
+
+## Deploy a match
+
+- Keep long-lived identity and permissions in your application. Bind a logical seat only after validating the account, match and entitlement. Rotate resume credentials, reserve disconnected seats for a bounded grace period, and handle key loss through a fresh independently authenticated grant.
+- Isolate matches when a long step in one room would stall other rooms. Test the actual rules, map, client population and gateway under load. Monitor late steps, skips, egress limits, missing input, checkpoint rebases and confirmation latency. The [gameplay runner](performance.md#gameplay-workloads) can pin the server and clients to disjoint CPU sets.
+- The example recording mode is opt-in. Use a private, per-match directory and unique paths. Bound file access and report partial recordings. Plan a durable checkpoint and log pipeline outside the game loop if recovery after a process crash is required. See [recording limits](replication.md#record-and-replay).
+- Terminate admission before maintenance. Drain or end live matches and allow the server time to write out the replay. A running process holds its own session keys, history and world. Restarting an example starts a new match.

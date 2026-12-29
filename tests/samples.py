@@ -18,12 +18,17 @@ def examples(path):
 
 def main():
     demo, = examples("README.md")
+    standalone = {}
+    for guide in ("lockstep", "navigation", "fps", "replication"):
+        sample, = examples(f"docs/{guide}.md")
+        standalone[f"demo_{guide}.goose"] = sample
     listen, grants, rewind, interpolate = examples("docs/api.md")
     position, body = rewind.split("\n", 1)
     # The guide presents fragments inside a game. Bind their surrounding
     # variables in an application with a sibling module and a nested import.
     sources = {
         "server.goose": demo,
+        **standalone,
         "level.txt": "waterfall",
         "state/types.goose": position,
         "state.goose": "import state.types;\n",
@@ -55,12 +60,16 @@ fn main() {{
         for path, data in sources.items():
             (folder / path).write_text(data)
         subprocess.run(
-            [ROOT / "build.sh", folder / "server.goose", folder / "sample.goose"],
+            [ROOT / "build.sh", folder / "server.goose", folder / "sample.goose",
+             *(folder / filename for filename in standalone)],
             check=True, env=dict(os.environ, BUILD_DIR=str(out)),
         )
         after = {str(f.relative_to(folder)): f.read_text() for f in folder.rglob("*") if f.is_file()}
         if after != sources:
             raise AssertionError("building the examples changed the game source tree")
+        for filename in standalone:
+            subprocess.run(program(out / Path(filename).stem), check=True, timeout=5,
+                           stdout=subprocess.DEVNULL)
         result = subprocess.check_output(program(out / "sample"), text=True, timeout=5)
         if not result.startswith("port "):
             raise AssertionError(result)

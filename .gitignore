@@ -1,3 +1,9 @@
 /build/
 __pycache__/
 *.pyc
+# Local transport credentials, Python runtime and game recordings
+*.token
+*.key
+*.pem
+*.gsr
+secure-venv/

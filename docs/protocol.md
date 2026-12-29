@@ -37,8 +37,8 @@ A Python reader can use `struct.Struct("<2sBBI16sII")`. Treat the token as 16 op
 
 1. The client chooses a fresh nonzero 64-bit nonce and sends HELLO. Keep the same UDP socket throughout the session.
 2. The server replies with CHALLENGE containing an OS-generated, nonzero 128-bit token and the echoed nonce. It retains up to 256 address-bound challenges for three seconds. Duplicate HELLO replies are spaced at least 100 ms apart while the challenge is pending. No player slot is assigned yet.
-3. Check the source endpoint and nonce. Send JOIN with the echoed token and nonce, plus any application ticket. The server verifies all of them except the ticket, which is passed to the game's admission handler. A full, draining, or rejecting server sends REFUSE with the same token.
-4. WELCOME contains the allocated handle, same token, tick rate, and current tick. Check the endpoint and token before accepting. A repeated matching JOIN resends WELCOME without a new admission or resetting the streams. An active endpoint cannot create another session concurrently.
+3. Check the source endpoint and nonce. Send JOIN with the echoed token and nonce, plus any application ticket. The server verifies all of them except the ticket, which is passed to the game's admission handler. A full, draining, or rejecting server sends REFUSE with the same token. With `allow_replacement`, a full server first lets the game check a resume credential.
+4. WELCOME contains the allocated handle, same token, tick rate, and current tick. Check the endpoint and token before accepting. A repeated matching JOIN resends WELCOME without a new admission or resetting the streams. An active endpoint cannot create another session concurrently. The optional [seat protocol](replication.md) allows a different nonce from that same endpoint to replace the old handle only after the game authorizes its removal.
 
 The bundled client retries at 250 ms intervals, repeating HELLO periodically to recover expired challenges. Its handshake deadline is the greater of three seconds and the local idle timeout. A server may silently drop traffic when it has no challenge slots or the handshake budget is exhausted. Address or port changes require a fresh connection. A new endpoint does not inherit the previous handle.
 
@@ -46,7 +46,7 @@ The bundled client retries at 250 ms intervals, repeating HELLO periodically to 
 
 Maintain independent UPDATE and MESSAGE counters in each direction. Start at zero and wrap modulo 2³². Treat `a` as newer than `b` when `0 < ((a - b) & 0xffffffff) < 0x80000000`. Exactly half a sequence space apart is ambiguous.
 
-**UPDATE** carries self-contained replaceable information. The first valid sequence establishes a baseline. Deliver only newer packets. Never ACK or retry updates. Old packets inside the loss-estimation window can repair a sequence gap without changing the last delivered value. Server ticks also wrap modulo 2³². Client ticks are untrusted metadata.
+**UPDATE** carries replaceable information. The [delta codec](replication.md#snapshot-deltas) references only a separately acknowledged, retained baseline. It falls back to a complete frame when needed. The first valid sequence establishes a baseline. Deliver only newer packets. Never ACK or retry updates. Old packets inside the loss-estimation window can repair a sequence gap without changing the last delivered value. Server ticks also wrap modulo 2³². Client ticks are untrusted metadata.
 
 **MESSAGE** carries one invocation on a single ordered channel. A receiver expecting sequence `N` buffers first arrivals in `[N, N+16)` modulo 2³². ACK each accepted message, including duplicates already buffered or delivered. Discard messages beyond the window without ACK. Deliver consecutive messages starting at `N`, once per session, even if they arrived in reverse order. A duplicate cannot replace stored bytes.
 
@@ -69,3 +69,8 @@ Both sides can initiate PING. Reply with PONG carrying the same sequence and tic
 | 7 | DENIED | Application denial or draining |
 
 BYE is best effort. A valid client BYE always becomes a QUIT event on the server. A lost BYE is handled by expiry. REFUSE is used only during admission. Never reuse old tokens, message counters, or history after establishing a new session.
+
+
+## Optional application payloads
+
+The 32-byte transport header and its counters stay unchanged. Application schemas use their own sequence spaces. [Lockstep commands and batches](lockstep.md#binary-layout-version-1), [resume credentials and checkpoint chunks](replication.md), [snapshot deltas](replication.md#delta-format) and [FPS moves](fps.md#input-format-and-measurements) are opt-in. The [encrypted transport](secure.md) carries each complete frame as a QUIC datagram.

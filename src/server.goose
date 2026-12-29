@@ -25,6 +25,9 @@ struct Config {
     handshakes_per_second: i64 = 128,
     policy: channel::Policy = channel::Policy {},
     watch_signals: bool = false,
+    // Surface verified requests even at capacity so a game can explicitly
+    // replace an interrupted connection after checking a resume ticket.
+    allow_replacement: bool = false,
 }
 
 enum Event {
@@ -261,13 +264,34 @@ fn begin_drain(s: Server&) {
 
 // Only valid during Request. The game decides whether this ticket is valid.
 // A player slot and its network queues are never assigned on HELLO alone.
-fn accept(s: Server&) -> u32 {
+fn accept(s: Server&, replace: u32 = 0) -> u32 {
     if s.request < 0 { return 0; }
     let pending .= s.challenges[s.request];
     let now = now_us();
     if now >= pending.expires_us {
         reject(s);
         return 0;
+    }
+    if replace != 0 && (!s.config.allow_replacement || !active(s, replace)) {
+        reject(s);
+        return 0;
+    }
+    if s.config.allow_replacement {
+        // A tunnel may reuse its endpoint. An ordinary join can never
+        // displace the current owner, even if a spare slot exists.
+        for &peer in s.peers {
+            if peer.player != 0 &&
+                peer.player != replace &&
+                udp::equal(peer.address, pending.address) {
+                reject(s);
+                return 0;
+            }
+        }
+    }
+    // No failure after this point can leave the old player evicted
+    // without a free slot for the validated replacement.
+    if replace != 0 {
+        remove(s, replace, wire::KICKED);
     }
     for i in s.peers.len {
         if s.peers[i].player != 0 { continue; }
@@ -308,7 +332,10 @@ fn handshake(s: Server&, from: const udp::Address&, h: const wire::Header&, now:
         for i in s.peers.len {
             let p .= s.peers[i];
             if p.player == 0 || !udp::equal(p.address, from) { continue; }
-            if s.nonces[i][0] != h.sequence || s.nonces[i][1] != h.tick { return false; }
+            if s.nonces[i][0] != h.sequence || s.nonces[i][1] != h.tick {
+                if s.config.allow_replacement { continue; }
+                return false;
+            }
             if h.kind == wire::JOIN && wire::same_token(h.token, p.token) {
                 welcome(s, i);
             } else if h.kind == wire::HELLO {
@@ -342,7 +369,7 @@ fn handshake(s: Server&, from: const udp::Address&, h: const wire::Header&, now:
             reject(s);
             return false;
         }
-        if s.count >= s.config.max_players {
+        if s.count >= s.config.max_players && !s.config.allow_replacement {
             refuse(s, wire::FULL);
             return false;
         }

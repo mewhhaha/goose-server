@@ -26,6 +26,7 @@ The result is zero on success or a negative Linux errno. Common failures are -22
 | `handshakes_per_second` | 128 | 1–100,000 HELLO and JOIN packets combined, across the server |
 | `watch_signals` | false | Set true for one server to own SIGINT and SIGTERM |
 | `policy` | `channel::Policy {}` | Per-peer settings below |
+| `allow_replacement` | false | Allow the game to authenticate a [reconnecting player](replication.md#keep-a-seat-across-connections) even at capacity |
 
 | `channel::Policy` | Default | Range and meaning |
 | --- | ---: | --- |
@@ -73,6 +74,10 @@ In `Request r`, call `let account = tickets::redeem(book, r.ticket);`. Reject if
 Tickets expire after 30 seconds by default. Pass a third argument to `issue` to choose a lifetime between 1 and 300,000,000 microseconds (five minutes). Reissuing for an account cancels its previous unused ticket. Use `tickets::revoke(book, account)` to cancel explicitly. Redemption consumes the grant even if the subsequent admission fails. Repeated JOIN packets for an accepted session are handled by the transport without another redemption. A new connection needs a new ticket.
 
 If a separate service owns identity, you can implement your own `Request` handler. Keep blocking calls out of the game loop.
+
+### Reconnect an authorized account
+
+Use [server.session](replication.md#keep-a-seat-across-connections) to bind a logical seat to a new handle. The underlying `game.accept(replace)` accepts a live handle only if `allow_replacement` is enabled. After validating the request, the server retires that handle before allocating a new one. The application must prove ownership first. Without a verified replacement, an ordinary join cannot take over an active endpoint. Coordinate your own cleanup when explicitly kicking or replacing a connection.
 
 ## Choose a delivery mode
 
@@ -153,3 +158,15 @@ The queue handles wraparound and drops earlier lost inputs when a later command 
 ## Leave and drain
 
 `game.kick(id)` synchronously removes an active player. Clear your own state at the call site. There is no second `Left` event for a local kick. `game.begin_drain()` refuses new players and keeps current ones running. Close once they finish or when your own drain deadline arrives. `game.close()` attempts one shutdown notice per active peer and releases the socket and signal watcher. It is safe to call twice. Queued actions can be lost at shutdown.
+
+
+## Add a gameplay model
+
+| Need | Modules and working example |
+| --- | --- |
+| Deterministic turns, canonical checksums and replays | [server.lockstep and server.replay](lockstep.md), [RTS game](rts.md) |
+| Route many units to shared goals | [server.navigation](navigation.md) |
+| Recover from reconnects or a state mismatch | [server.session, server.transfer and server.catchup](replication.md) |
+| Compress against acknowledged state | [server.delta](replication.md#snapshot-deltas) |
+| Buffer and predict physical movement, then validate shots | [server.inputs, server.controller, server.fps, server.lag and server.visibility](fps.md) |
+| Track local input feedback and simulation cost | [server.metrics](performance.md#gameplay-workloads) |

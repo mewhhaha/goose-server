@@ -1,0 +1,6 @@
+*
+!rts
+!fps
+!tools/goose-*/LICENSE
+!tools/goose-*/native/runtime/LICENSE
+!tools/wtime-*/LICENSE-*

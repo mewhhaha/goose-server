@@ -1,0 +1,646 @@
+{
+  "environment": {
+    "platform": "Linux x86-64",
+    "cpu_quota": 4,
+    "backend": "x64",
+    "optimization": "-O2",
+    "goose_to_wasm": "v2026.6-35",
+    "wtime": "v0.18.59",
+    "isolate": true,
+    "impaired": true,
+    "recovery": true
+  },
+  "profiles": [
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 0,
+      "server": {
+        "bytes": 2105165,
+        "bytes_in": 2151548,
+        "bytes_out": 2536825,
+        "deltas": 9100,
+        "digest": 2869043233,
+        "encoded": 9599,
+        "full": 499,
+        "hidden": 13589,
+        "hits": 2507,
+        "inputs": 28325,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 794,
+        "late_us": 59116,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 43803,
+        "over_budget": 3,
+        "p50_step_us": 46,
+        "p95_step_us": 1191,
+        "p99_step_us": 2883,
+        "raw_bytes": 6373736,
+        "recorded_turns": 1800,
+        "recording_bytes": 479416,
+        "retries": 1,
+        "send_errors": 0,
+        "shots": 3522,
+        "skipped": 1,
+        "snapshot_hz": 20,
+        "turns": 1800,
+        "unavailable_views": 14,
+        "window": 1800
+      },
+      "resources": {
+        "server": {
+          "cpu_seconds": 1.38,
+          "peak_kib": 17552
+        }
+      },
+      "gateway_counters": null,
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 129,
+        "disconnects_lost": 2,
+        "duplicates": 29,
+        "inputs_lost": 154,
+        "snapshots_lost": 46
+      },
+      "verified_replay_bytes": 479416,
+      "regular_median": {
+        "p50_feedback_us": 58986,
+        "p95_feedback_us": 83081,
+        "p99_feedback_us": 88291
+      },
+      "impaired": {
+        "p50_feedback_us": 115062,
+        "p95_feedback_us": 168955,
+        "p99_feedback_us": 195730
+      }
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 1,
+      "server": {
+        "bytes": 2095735,
+        "bytes_in": 2086408,
+        "bytes_out": 2525371,
+        "deltas": 9088,
+        "digest": 1362532255,
+        "encoded": 9576,
+        "full": 488,
+        "hidden": 13463,
+        "hits": 2117,
+        "inputs": 27411,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 690,
+        "late_us": 61594,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 102234,
+        "over_budget": 4,
+        "p50_step_us": 25,
+        "p95_step_us": 408,
+        "p99_step_us": 1099,
+        "raw_bytes": 6358464,
+        "recorded_turns": 1788,
+        "recording_bytes": 475916,
+        "retries": 3,
+        "send_errors": 0,
+        "shots": 3379,
+        "skipped": 13,
+        "snapshot_hz": 20,
+        "turns": 1788,
+        "unavailable_views": 123,
+        "window": 1788
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 17.61,
+            "peak_kib": 36396
+          }
+        ],
+        "server": {
+          "cpu_seconds": 1.51,
+          "peak_kib": 17548
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "dropped": 3,
+        "received": 31345,
+        "sent": 13412,
+        "workers": 1
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 125,
+        "disconnects_lost": 2,
+        "duplicates": 29,
+        "inputs_lost": 148,
+        "snapshots_lost": 45
+      },
+      "verified_replay_bytes": 475916,
+      "regular_median": {
+        "p50_feedback_us": 75986,
+        "p95_feedback_us": 128722,
+        "p99_feedback_us": 192364
+      },
+      "impaired": {
+        "p50_feedback_us": 120819,
+        "p95_feedback_us": 194602,
+        "p99_feedback_us": 248648
+      }
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 4,
+      "server": {
+        "bytes": 2109618,
+        "bytes_in": 2138632,
+        "bytes_out": 2540534,
+        "deltas": 9097,
+        "digest": 3976448183,
+        "encoded": 9600,
+        "full": 503,
+        "hidden": 13953,
+        "hits": 2326,
+        "inputs": 28151,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 758,
+        "late_us": 63584,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 10491,
+        "over_budget": 0,
+        "p50_step_us": 25,
+        "p95_step_us": 389,
+        "p99_step_us": 851,
+        "raw_bytes": 6374400,
+        "recorded_turns": 1798,
+        "recording_bytes": 478688,
+        "retries": 3,
+        "send_errors": 0,
+        "shots": 3475,
+        "skipped": 3,
+        "snapshot_hz": 20,
+        "turns": 1798,
+        "unavailable_views": 43,
+        "window": 1798
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 5.77,
+            "peak_kib": 35336
+          },
+          {
+            "cpu_seconds": 5.94,
+            "peak_kib": 35940
+          },
+          {
+            "cpu_seconds": 5.92,
+            "peak_kib": 35744
+          },
+          {
+            "cpu_seconds": 6.01,
+            "peak_kib": 35736
+          }
+        ],
+        "server": {
+          "cpu_seconds": 1.31,
+          "peak_kib": 17548
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "received": 32103,
+        "sent": 13452,
+        "workers": 4
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 127,
+        "disconnects_lost": 2,
+        "duplicates": 29,
+        "inputs_lost": 152,
+        "snapshots_lost": 45
+      },
+      "verified_replay_bytes": 478688,
+      "regular_median": {
+        "p50_feedback_us": 59503,
+        "p95_feedback_us": 95572,
+        "p99_feedback_us": 121833
+      },
+      "impaired": {
+        "p50_feedback_us": 114874,
+        "p95_feedback_us": 171681,
+        "p99_feedback_us": 196933
+      }
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 0,
+      "server": {
+        "bytes": 5316833,
+        "bytes_in": 2124620,
+        "bytes_out": 6360429,
+        "deltas": 28263,
+        "digest": 3170552303,
+        "encoded": 28751,
+        "full": 488,
+        "hidden": 40821,
+        "hits": 3053,
+        "inputs": 28028,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 989,
+        "late_us": 63167,
+        "limited": 0,
+        "max_rewind": 10,
+        "max_step_us": 78791,
+        "over_budget": 5,
+        "p50_step_us": 402,
+        "p95_step_us": 1646,
+        "p99_step_us": 7160,
+        "raw_bytes": 19090664,
+        "recorded_turns": 1799,
+        "recording_bytes": 479066,
+        "retries": 1,
+        "send_errors": 0,
+        "shots": 3553,
+        "skipped": 3,
+        "snapshot_hz": 60,
+        "turns": 1799,
+        "unavailable_views": 6,
+        "window": 1799
+      },
+      "resources": {
+        "server": {
+          "cpu_seconds": 2.29,
+          "peak_kib": 17548
+        }
+      },
+      "gateway_counters": null,
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 193,
+        "disconnects_lost": 2,
+        "duplicates": 88,
+        "inputs_lost": 152,
+        "snapshots_lost": 138
+      },
+      "verified_replay_bytes": 479066,
+      "regular_median": {
+        "p50_feedback_us": 18034,
+        "p95_feedback_us": 42985,
+        "p99_feedback_us": 51168
+      },
+      "impaired": {
+        "p50_feedback_us": 95469,
+        "p95_feedback_us": 117369,
+        "p99_feedback_us": 155049
+      }
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 1,
+      "server": {
+        "bytes": 5401324,
+        "bytes_in": 2146056,
+        "bytes_out": 6445104,
+        "deltas": 28237,
+        "digest": 2174502577,
+        "encoded": 28741,
+        "full": 504,
+        "hidden": 41101,
+        "hits": 2444,
+        "inputs": 28263,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 806,
+        "late_us": 54369,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 5114,
+        "over_budget": 0,
+        "p50_step_us": 233,
+        "p95_step_us": 389,
+        "p99_step_us": 804,
+        "raw_bytes": 19084024,
+        "recorded_turns": 1798,
+        "recording_bytes": 478674,
+        "retries": 3,
+        "send_errors": 0,
+        "shots": 3434,
+        "skipped": 3,
+        "snapshot_hz": 60,
+        "turns": 1798,
+        "unavailable_views": 3,
+        "window": 1798
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 18.18,
+            "peak_kib": 37088
+          }
+        ],
+        "server": {
+          "cpu_seconds": 1.32,
+          "peak_kib": 17548
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "received": 32225,
+        "sent": 32604,
+        "workers": 1
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 192,
+        "disconnects_lost": 2,
+        "duplicates": 87,
+        "inputs_lost": 154,
+        "snapshots_lost": 137
+      },
+      "verified_replay_bytes": 478674,
+      "regular_median": {
+        "p50_feedback_us": 41123,
+        "p95_feedback_us": 119707,
+        "p99_feedback_us": 136893
+      },
+      "impaired": {
+        "p50_feedback_us": 106364,
+        "p95_feedback_us": 144465,
+        "p99_feedback_us": 178216
+      }
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 30,
+      "gateways": 4,
+      "server": {
+        "bytes": 5359566,
+        "bytes_in": 2118248,
+        "bytes_out": 6402354,
+        "deltas": 28222,
+        "digest": 1652464697,
+        "encoded": 28724,
+        "full": 502,
+        "hidden": 41929,
+        "hits": 2680,
+        "inputs": 27910,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 872,
+        "late_us": 56374,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 97719,
+        "over_budget": 3,
+        "p50_step_us": 281,
+        "p95_step_us": 555,
+        "p99_step_us": 2221,
+        "raw_bytes": 19072736,
+        "recorded_turns": 1797,
+        "recording_bytes": 478380,
+        "retries": 3,
+        "send_errors": 0,
+        "shots": 3511,
+        "skipped": 5,
+        "snapshot_hz": 60,
+        "turns": 1797,
+        "unavailable_views": 24,
+        "window": 1797
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 6.5,
+            "peak_kib": 35316
+          },
+          {
+            "cpu_seconds": 6.76,
+            "peak_kib": 35300
+          },
+          {
+            "cpu_seconds": 6.86,
+            "peak_kib": 35928
+          },
+          {
+            "cpu_seconds": 7.01,
+            "peak_kib": 35276
+          }
+        ],
+        "server": {
+          "cpu_seconds": 1.63,
+          "peak_kib": 17548
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "dropped": 29,
+        "received": 31872,
+        "sent": 32573,
+        "workers": 4
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 190,
+        "disconnects_lost": 2,
+        "duplicates": 87,
+        "inputs_lost": 152,
+        "snapshots_lost": 137
+      },
+      "verified_replay_bytes": 478380,
+      "regular_median": {
+        "p50_feedback_us": 47145,
+        "p95_feedback_us": 80897,
+        "p99_feedback_us": 127581
+      },
+      "impaired": {
+        "p50_feedback_us": 95307,
+        "p95_feedback_us": 133364,
+        "p99_feedback_us": 171922
+      }
+    }
+  ],
+  "matches": [
+    {
+      "game": "rts",
+      "players": 8,
+      "seconds": 120,
+      "gateways": 2,
+      "server": {
+        "bytes_in": 1364878,
+        "bytes_out": 2602921,
+        "checkpoints": 10,
+        "deferred": 5,
+        "digest": 2469791884,
+        "joins": 9,
+        "late": 5,
+        "late_us": 63925,
+        "limited": 0,
+        "max_step_us": 104919,
+        "moves": 16679812,
+        "noops": 9662,
+        "orders": 9538,
+        "over_budget": 7,
+        "p50_step_us": 3774,
+        "p95_step_us": 8153,
+        "p99_step_us": 22007,
+        "recorded_turns": 2400,
+        "recording_bytes": 173058,
+        "rejected": 0,
+        "retries": 108,
+        "send_errors": 0,
+        "skipped": 0,
+        "turns": 2400,
+        "units": 8192,
+        "window": 2400
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 15.54,
+            "peak_kib": 35324
+          },
+          {
+            "cpu_seconds": 13.94,
+            "peak_kib": 35792
+          }
+        ],
+        "server": {
+          "cpu_seconds": 12.69,
+          "peak_kib": 20348
+        }
+      },
+      "gateway_counters": {
+        "admitted": 8,
+        "received": 36950,
+        "sent": 36969,
+        "workers": 2
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "batch_lost": 1,
+        "checkpoint_lost": 1,
+        "disconnects_lost": 2,
+        "order_lost": 1
+      },
+      "verified_replay_bytes": 173058,
+      "client_turns": [
+        2400,
+        2400,
+        2400,
+        2400,
+        2400,
+        2400,
+        2400,
+        2400
+      ]
+    },
+    {
+      "game": "fps",
+      "players": 16,
+      "seconds": 120,
+      "gateways": 4,
+      "server": {
+        "bytes": 21456591,
+        "bytes_in": 8611696,
+        "bytes_out": 25626227,
+        "deltas": 113187,
+        "digest": 91346534,
+        "encoded": 115130,
+        "full": 1943,
+        "hidden": 163770,
+        "hits": 10066,
+        "inputs": 113586,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 3316,
+        "late_us": 63373,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 38976,
+        "over_budget": 3,
+        "p50_step_us": 286,
+        "p95_step_us": 513,
+        "p99_step_us": 1353,
+        "raw_bytes": 76446320,
+        "recorded_turns": 7199,
+        "recording_bytes": 1915186,
+        "retries": 3,
+        "send_errors": 0,
+        "shots": 13952,
+        "skipped": 4,
+        "snapshot_hz": 60,
+        "turns": 7199,
+        "unavailable_views": 10,
+        "window": 7199
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 30.33,
+            "peak_kib": 35360
+          },
+          {
+            "cpu_seconds": 29.15,
+            "peak_kib": 35820
+          },
+          {
+            "cpu_seconds": 28.45,
+            "peak_kib": 35312
+          },
+          {
+            "cpu_seconds": 26.52,
+            "peak_kib": 35688
+          }
+        ],
+        "server": {
+          "cpu_seconds": 5.72,
+          "peak_kib": 17544
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "received": 129134,
+        "sent": 130287,
+        "workers": 4
+      },
+      "relay_counters": {
+        "ack_lost": 1,
+        "delayed": 775,
+        "disconnects_lost": 2,
+        "duplicates": 351,
+        "inputs_lost": 620,
+        "snapshots_lost": 553
+      },
+      "verified_replay_bytes": 1915186,
+      "regular_median": {
+        "p50_feedback_us": 61772,
+        "p95_feedback_us": 109144,
+        "p99_feedback_us": 133882
+      },
+      "impaired": {
+        "p50_feedback_us": 108879,
+        "p95_feedback_us": 172441,
+        "p99_feedback_us": 217628
+      }
+    }
+  ]
+}
