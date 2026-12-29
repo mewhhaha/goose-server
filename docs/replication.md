@@ -80,6 +80,8 @@ mkdir -p build/replays
 ./build/fps --output-limit 33554432 --allow-files "$PWD/build/replays" -- replay "$PWD/build/replays/match.gsr"
 ```
 
+The host needs Linux `openat2` support for restricted file access. If creation fails despite a new filename and a writable grant, check the host kernel, container policy and [emulator version](operations.md). Keep file access restricted to the recording directory.
+
 The example writes an initial checkpoint, records in a preallocated buffer, closes the socket and atomically replaces the file on graceful shutdown. **A crash may leave only the initial checkpoint.** The default is 16 MiB, configurable up to 128 MiB. Full buffers preserve a valid prefix, keep the match running and report the last recorded turn with nonzero exit status at shutdown. A 16-player FPS turn occupies up to 266 bytes in this format. Budget about 16,000 bytes per second for a full room.
 
 Use unique filenames with one writer per match. A path existence check is not a lock between processes. Use only locally generated files in a trusted directory. Set wtime's `--output-limit` to cap a whole-file read before allocation. The readers also check the game schema, lengths, checksum chain and each simulated result. For crash recovery, send completed journal segments to durable storage outside the simulation loop. The [replay library](lockstep.md) supports new checkpoints, validation and seeking. Include all hidden simulation history needed for a deterministic restart.

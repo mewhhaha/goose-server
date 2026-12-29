@@ -28,11 +28,19 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install the ARM64 emulator
+      - name: Prepare the pinned ARM64 emulator
         if: matrix.backend == 'aarch64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user
+          # Static Debian 13 build. Extract only the required executable.
+          cd "$RUNNER_TEMP"
+          pkg=pool/main/q/qemu/qemu-user_10.0.13+ds-0+deb13u1_amd64.deb
+          digest=ca6ede739327a20ae5a3498230c8a3a9a072c586e131bc6bcc1201eb1725e336
+          curl -fsSL --retry 2 --max-time 60 -o qemu.deb "https://deb.debian.org/debian/$pkg" ||
+            curl -fsSL --retry 2 --max-time 60 -o qemu.deb "https://snapshot.debian.org/archive/debian/20261127T000000Z/$pkg"
+          echo "$digest  qemu.deb" | sha256sum --check
+          dpkg-deb --fsys-tarfile qemu.deb | tar -xf - ./usr/bin/qemu-aarch64
+          ./usr/bin/qemu-aarch64 --version
+          echo "RUNNER=$RUNNER_TEMP/usr/bin/qemu-aarch64" >> "$GITHUB_ENV"
       - name: Compile Goose and exercise UDP
         run: ./test.sh
       - name: Measure loopback latency
