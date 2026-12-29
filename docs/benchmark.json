@@ -1,0 +1,31 @@
+{
+  "players": 256,
+  "seconds": 120,
+  "hz": 60,
+  "size": 64,
+  "snapshot_hz": 0,
+  "sent": 1843200,
+  "received": 1843200,
+  "missing": 0,
+  "late_driver_frames": 84,
+  "elapsed_us": 121400123,
+  "rtt_us": {
+    "p50": 838,
+    "p95": 1701,
+    "p99": 4058,
+    "max": 142215
+  },
+  "server": {
+    "ticks": 7287,
+    "skipped": 17,
+    "max_late_us": 65747,
+    "inputs": 1843200,
+    "broadcasts": 0,
+    "limited": 0,
+    "dropped_updates": 0,
+    "receive_errors": 0,
+    "send_errors": 0,
+    "peak_rss_kib": 4556,
+    "cpu_s": 6.8
+  }
+}
