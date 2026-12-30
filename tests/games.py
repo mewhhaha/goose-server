@@ -11,6 +11,7 @@ from pathlib import Path
 from random import Random
 import re
 import select
+import signal
 import socket
 from statistics import median
 import struct
@@ -40,9 +41,18 @@ def cleanup(proc):
 
 
 TUNNEL = Path(__file__).resolve().parents[1] / "secure" / "run.sh"
+PER_GATEWAY = 32
+TUNNEL_GROUP = 8
 
 
-def encrypted_ports(stack, game_port, count, client_cpus, workers):
+def tunnel_placement(cpus, workers, players):
+    """Keep gateways off the client tunnel CPUs. Bots can use any non-server CPU."""
+    if not cpus or players <= 16 or len(cpus) < workers + 2:
+        return [], []
+    return cpus[:workers], cpus[workers:]
+
+
+def encrypted_ports(stack, game_port, count, client_cpus, workers, gateway_cpus, tunnel_cpus):
     """Use a separate temporary identity directory outside the game's file grant."""
     keys = (
         Path(stack.enter_context(TemporaryDirectory(prefix="quic ", dir=BUILD.resolve()))) / "keys"
@@ -55,21 +65,21 @@ def encrypted_ports(stack, game_port, count, client_cpus, workers):
     )
     processes = []
 
-    def open_tunnel(*args):
+    def open_tunnel(*args, expected=1, cpus=client_cpus):
         p = subprocess.Popen(
             [TUNNEL, *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         stack.callback(cleanup, p)
-        if client_cpus:
-            os.sched_setaffinity(p.pid, client_cpus)
+        if cpus:
+            os.sched_setaffinity(p.pid, cpus)
         check(select.select([p.stdout], [], [], 15)[0], "tunnel setup timed out")
         line = p.stdout.readline().split()
-        if len(line) != 2 or line[0] != "ready":
+        if len(line) != 1 + expected or line[0] != "ready":
             if p.poll() is None:
                 p.terminate()
             raise AssertionError(p.communicate(timeout=5)[1])
         processes.append(p)
-        return line[1]
+        return line[1:]
 
     # Divide credentials as well as ports. Sharing a token directory
     # would allow a player to occupy one connection on every gateway.
@@ -92,47 +102,69 @@ def encrypted_ports(stack, game_port, count, client_cpus, workers):
             keys / "server.key",
             "--clients",
             folder,
-        )
-        for folder in grants
+            cpus=[gateway_cpus[i]] if gateway_cpus else client_cpus,
+        )[0]
+        for i, folder in enumerate(grants)
     ]
-    ports = []
-    for i in range(1, count + 1):
-        ports.append(
-            open_tunnel(
-                "client",
+    # Each player has its own QUIC session. Larger local workloads share
+    # a client event loop across up to eight connections to one gateway.
+    ports = [None] * count
+    group = TUNNEL_GROUP if count > 16 else 1
+    for worker, gateway in enumerate(gateways):
+        indices = list(range(worker, count, workers))
+        for start in range(0, len(indices), group):
+            seats = indices[start : start + group]
+            tokens = [grants[worker] / f"{index + 1}.token" for index in seats]
+            options = [arg for path in tokens for arg in ("--token", path)]
+            if len(seats) == 1:
+                options.extend(("--local-port", "0"))
+            bound = open_tunnel(
+                "client" if len(seats) == 1 else "clients",
                 "--host",
                 "127.0.0.1",
                 "--port",
-                gateways[(i - 1) % workers],
+                gateway,
                 "--ca",
                 keys / "ca.pem",
-                "--token",
-                grants[(i - 1) % workers] / f"{i}.token",
-                "--local-port",
-                "0",
+                *options,
+                expected=len(seats),
+                cpus=tunnel_cpus or client_cpus,
             )
-        )
+            for seat, port in zip(seats, bound):
+                ports[seat] = port
+    check(None not in ports and len(set(ports)) == count, "unexpected tunnel mapping")
     return ports, processes
+
+
+def adapter_counts(output, role):
+    """A grouped client process prints one final line per QUIC connection."""
+    counts = Counter()
+    for line in output.splitlines():
+        if line.startswith(f"{role} closed "):
+            counts.update({k: int(v) for k, v in re.findall(r"'(\w+)': (\d+)", line)})
+    return counts
 
 
 def stop_tunnels(processes, workers):
     if not processes:
         return None
     gateways, clients = processes[:workers], processes[workers:]
+    client_totals = Counter()
     for p in clients:
         p.terminate()
     for p in clients:
         err = p.communicate(timeout=10)[1]
         check(p.returncode == 0, err)
+        client_totals.update(adapter_counts(err, "client"))
     totals = Counter()
     for gateway in gateways:
         gateway.terminate()
         output = gateway.communicate(timeout=10)[1]
         check(gateway.returncode == 0, output)
-        stats = {k: int(v) for k, v in re.findall(r"'(\w+)': (\d+)", output)}
+        stats = adapter_counts(output, "gateway")
         check(stats.get("received", 0) > 0 and stats.get("sent", 0) > 0, output)
         totals.update(stats)
-    return dict(totals, workers=workers)
+    return dict(totals, workers=workers, client_processes=len(clients), clients=client_totals)
 
 
 def start(stack, name, *args):
@@ -236,22 +268,41 @@ class Impairment:
         heapq.heappush(self.queue, (now + delay, data, dest))
 
 
-def serve_links(relays, clients, deadline):
-    """Drain each player's own delayed datagrams, then wait for the nearest deadline."""
+def serve_links(relays, clients, deadline, server, stall_ms):
+    """Keep clients and links running during an optional real game process pause."""
     sockets = {relay.udp: relay for relay in relays}
     watching = clients[: len(relays)]
-    while any(proc.poll() is None for proc in watching):
-        now = monotonic()
-        check(now < deadline, "client deadline exceeded")
-        wake = now + 0.02
-        for relay in relays:
-            while relay.queue and relay.queue[0][0] <= now:
-                _, data, dest = heapq.heappop(relay.queue)
-                relay.udp.sendto(data, dest)
-            if relay.queue:
-                wake = min(wake, relay.queue[0][0])
-        for udp in select.select(list(sockets), [], [], max(0, wake - monotonic()))[0]:
-            sockets[udp].route(*udp.recvfrom(65535), monotonic())
+    pause_at = monotonic() + 2 if stall_ms else None
+    resume_at = None
+    paused_us = 0
+    try:
+        while pause_at or resume_at or any(proc.poll() is None for proc in watching):
+            now = monotonic()
+            check(now < deadline, "client deadline exceeded")
+            if pause_at and now >= pause_at:
+                server.send_signal(signal.SIGSTOP)
+                state = os.waitid(os.P_PID, server.pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT)
+                check(state.si_code == os.CLD_STOPPED, "server exited before pause")
+                paused_at = monotonic()
+                resume_at = paused_at + stall_ms / 1000
+                pause_at = None
+            if resume_at and now >= resume_at:
+                server.send_signal(signal.SIGCONT)
+                paused_us = round((monotonic() - paused_at) * 1_000_000)
+                resume_at = None
+            wake = min(now + 0.02, pause_at or deadline, resume_at or deadline)
+            for relay in relays:
+                while relay.queue and relay.queue[0][0] <= now:
+                    _, data, dest = heapq.heappop(relay.queue)
+                    relay.udp.sendto(data, dest)
+                if relay.queue:
+                    wake = min(wake, relay.queue[0][0])
+            for udp in select.select(list(sockets), [], [], max(0, wake - monotonic()))[0]:
+                sockets[udp].route(*udp.recvfrom(65535), monotonic())
+    finally:
+        if resume_at:
+            server.send_signal(signal.SIGCONT)
+    return paused_us
 
 
 def inspect_turns(data):
@@ -294,7 +345,14 @@ def verify_rts_clients(server, clients, hashes, applied):
 
 
 def verify_files(name, file, server, clients, negative):
-    cmd = ["--output-limit", str(16 * 1024**2), "--allow-files", str(file.parent), "--", "replay"]
+    cmd = [
+        "--output-limit",
+        str(max(file.stat().st_size, 16 * 1024**2)),
+        "--allow-files",
+        str(file.parent),
+        "--",
+        "replay",
+    ]
     result = subprocess.run(
         program(name, *cmd, str(file)),
         text=True,
@@ -331,6 +389,55 @@ def verify_files(name, file, server, clients, negative):
         )
         check(denied.returncode == 1, "replay read without file access")
     return len(data)
+
+
+def measured_hz(server):
+    # Elapsed time spans the starts of the first and last simulated ticks.
+    return (server["turns"] - 1) * 1_000_000 / max(server["elapsed_us"], 1)
+
+
+def verify_cadence(server, players):
+    """Check actual clock progression independently of simulation turn numbers."""
+    check(server["slots"] == players, server)
+    check(
+        server["peak_players"] == players and server["full_room_ticks"] > 0,
+        "no tick with all requested players present",
+    )
+    check(server["skipped"] == 0, "FPS clock skipped a tick")
+    check(server["last_tick"] - server["first_tick"] + 1 == server["turns"], "FPS tick gap")
+    check(server["recorded_turns"] == server["turns"], "incomplete match recording")
+    attempts = server["snapshot_attempts"]
+    check(server["full"] + server["deltas"] + server["dropped_updates"] == attempts, server)
+    if server["snapshot_hz"] == 60:
+        check(attempts == server["player_ticks"], "missing per-player snapshot attempts")
+
+
+def verify_realtime(server, players, seconds):
+    """Enforce wall-clock targets separately, after reporting the measured run."""
+    check(server["peak_players"] == players, "room never reached capacity")
+    check(
+        server["full_room_ticks"] >= seconds * 60 * 0.9, "room full for under 90% of target ticks"
+    )
+    check(abs(measured_hz(server) - 60) <= 0.6, "measured rate outside 60 Hz ±1%")
+    check(server["pending_ticks"] <= 1, "tick debt remained at shutdown")
+    check(server["p99_step_us"] * 60 <= 1_000_000, "p99 step exceeded its budget")
+    # A quiet final window must not conceal overload earlier in a long match.
+    check(server["over_budget"] * 100 <= server["turns"], "over 1% of all steps exceeded budget")
+    check(server["dropped_updates"] == 0, "server discarded snapshots")
+
+
+def verify_deadlines(server, limit):
+    """Include scheduler delay and catch-up across the entire match."""
+    late = server["deadline_misses"]
+    steps = server["turns"]
+    check(100 * late / steps <= limit, f"{late} of {steps} steps finished late (limit {limit:g}%)")
+
+
+def verify_stall(server, stall_ms, paused_us):
+    """Verify both the backlog created by the pause and the eventual recovery."""
+    check(paused_us >= stall_ms * 1000, "server was not paused")
+    check(server["active_peak_backlog"] >= stall_ms * 60 // 1000 - 1, "pause created no backlog")
+    check(server["pending_ticks"] <= 1, "server did not catch up after the pause")
 
 
 def validate(name, server, clients, recover, network, outage):
@@ -376,6 +483,8 @@ def short_journal(name, folder):
         game_args = ["--allow-files", folder, "--", "serve", "0"]
         if name == "rts":
             game_args.append("16")
+        else:
+            game_args[-1:] = ["--slots", "2", "0"]
         game_args.extend((str(path), "1"))
         proc = start(stack, name, *game_args)
         check(select.select([proc.stdout], [], [], 10)[0], "no server ready message")
@@ -409,6 +518,10 @@ def short_journal(name, folder):
 
 def invalid_fps_options():
     for flags in (
+        ("--slots",),
+        ("--slots", "0"),
+        ("--slots", "65"),
+        ("--slots", "64", "--slots", "16"),
         ("--buffer-ticks",),
         ("--buffer-ticks", "-1"),
         ("--buffer-ticks", "8"),
@@ -436,6 +549,19 @@ def usage(proc):
         return None
 
 
+def cpu_sample(cpu):
+    """Total accounted and stolen time in Linux clock ticks on one isolated vCPU."""
+    try:
+        for line in Path("/proc/stat").read_text().splitlines():
+            fields = line.split()
+            if fields and fields[0] == f"cpu{cpu}" and len(fields) >= 9:
+                # Exclude guest and guest_nice, already included in user and nice.
+                return sum(map(int, fields[1:9])), int(fields[8])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def match(name, args):
     with ExitStack() as stack:
         folder = stack.enter_context(TemporaryDirectory(prefix="match ", dir=BUILD.resolve()))
@@ -443,7 +569,13 @@ def match(name, args):
         units = [str(args.units)] if name == "rts" else []
         mode = "serve-public" if name == "fps" and args.shared_world else "serve"
         options = []
+        recording = [str(file)]
         if name == "fps":
+            options.extend(("--slots", str(args.players)))
+            # Reserve enough space for every player every tick, including
+            # the startup/shutdown margin. Preserve the usual 16 MiB floor.
+            size = 60 + 40 * args.players + (26 + 15 * args.players) * 60 * (args.seconds + 10)
+            recording.append(str(max(16384, (size + 1023) // 1024)))
             options.extend(("--snapshot-hz", str(args.snapshot_hz)))
             if args.buffer_ticks is not None:
                 options.extend(("--buffer-ticks", str(args.buffer_ticks)))
@@ -457,7 +589,7 @@ def match(name, args):
             *options,
             "0",
             *units,
-            str(file),
+            *recording,
         )
         check(select.select([proc.stdout], [], [], 10)[0], "no server ready message")
         ready = proc.stdout.readline().split()
@@ -471,31 +603,45 @@ def match(name, args):
             client_cpus = cpus[:-1]
         ports, tunnels = ([port] * args.players, [])
         if args.secure:
-            ports, tunnels = encrypted_ports(stack, port, args.players, client_cpus, args.gateways)
+            gateway_cpus, tunnel_cpus = tunnel_placement(client_cpus, args.gateways, args.players)
+            ports, tunnels = encrypted_ports(
+                stack, port, args.players, client_cpus, args.gateways, gateway_cpus, tunnel_cpus
+            )
         relays = [
             Impairment(stack, ports[i], args.outage, args.link, i)
             for i in range(args.link.players if args.link else int(args.impaired))
         ]
+        sample = cpu_sample(cpus[-1]) if args.isolate else None
         bots = []
         for i in range(args.players):
             target = str(relays[i].udp.getsockname()[1]) if i < len(relays) else ports[i]
             flags = ["recover"] if i == 0 and args.recover else []
             bots.append(start(stack, name, "--", "join", target, str(args.seconds), *flags))
-            if args.isolate:
-                os.sched_setaffinity(bots[-1].pid, cpus[:-1])
+            if client_cpus:
+                os.sched_setaffinity(bots[-1].pid, client_cpus)
         deadline = monotonic() + args.seconds + 10
-        if relays:
+        paused_us = 0
+        if relays or args.stall_ms:
             if client_cpus:
                 os.sched_setaffinity(0, client_cpus)
             try:
-                serve_links(relays, bots, deadline)
+                paused_us = serve_links(relays, bots, deadline, proc, args.stall_ms)
             finally:
                 if client_cpus:
                     os.sched_setaffinity(0, cpus)
         clients = [finish(bot, deadline) for bot in bots]
         resources = {"server": usage(proc)}
+        if sample:
+            end = cpu_sample(cpus[-1])
+            if end and end[0] > sample[0] and end[1] >= sample[1]:
+                resources["server_cpu_steal_percent"] = round(
+                    100 * (end[1] - sample[1]) / (end[0] - sample[0]), 2
+                )
         if tunnels:
+            resources["gateway_cpus"] = gateway_cpus
+            resources["tunnel_cpus"] = tunnel_cpus
             resources["gateways"] = [usage(p) for p in tunnels[: args.gateways]]
+            resources["tunnels"] = [usage(p) for p in tunnels[args.gateways :]]
         proc.terminate()
         server = finish(proc, monotonic() + 10)
         gateway = stop_tunnels(tunnels, args.gateways)
@@ -505,6 +651,7 @@ def match(name, args):
                 check(relay.stats["up"] > 0 and relay.stats["down"] > 0, relay.stats)
         validate(name, server, clients, args.recover, network, args.outage)
         if name == "fps":
+            verify_cadence(server, args.players)
             check(server["snapshot_hz"] == args.snapshot_hz, server)
             target = 2 if args.buffer_ticks is None else args.buffer_ticks
             check(server["buffer_ticks"] == target and server["trimmed"] >= 0, server)
@@ -522,6 +669,7 @@ def match(name, args):
             )
         if gateway is not None:
             check(gateway.get("admitted") == args.players, gateway)
+            check(gateway["clients"].get("admitted") == args.players, gateway)
         size = verify_files(name, file, server, clients, args.check_invalid)
         if args.check_invalid:
             short_journal(name, folder)
@@ -545,15 +693,19 @@ def match(name, args):
         )
         if args.link:
             result["link"] = dict(**asdict(args.link), traffic=[r.stats for r in relays])
+        if paused_us:
+            result["paused_us"] = paused_us
         return result
 
 
 def feedback_group(clients, label):
-    p95 = median(c["p95_feedback_us"] for c in clients) / 1000
-    metric = (
-        f"{label} p95" if len(clients) == 1 else f"median p95 for {len(clients)} {label} clients"
+    values = [c["p95_feedback_us"] / 1000 for c in clients]
+    if len(clients) == 1:
+        return f"{values[0]:.1f} ms {label} p95"
+    return (
+        f"{median(values):.1f} ms median p95 for {len(clients)} {label} clients   "
+        f"{max(values):.1f} ms worst player p95"
     )
-    return f"{p95:.1f} ms {metric}"
 
 
 def summary(result):
@@ -586,6 +738,32 @@ def summary(result):
             f"±{link['jitter_ms']} ms per leg   {lost:,}/{total:,} data and ACK packets dropped",
         ]
     if fps:
+        if "elapsed_us" in server:
+            hz = measured_hz(server)
+            caught_up = server.get("active_catch_up_steps", server["catch_up_steps"])
+            backlog = server.get("active_peak_backlog", server["peak_backlog"])
+            late = server["deadline_misses"]
+            lines += [
+                f"Cadence      {hz:.2f} Hz measured   {server['full_room_ticks']:,} full-room ticks   "
+                f"{server['peak_players']} peak players",
+                f"Timing       {late:,} completed late ({late / server['turns']:.2%})   "
+                f"{caught_up:,} catch-up steps   {backlog} peak backlog   "
+                f"{server['pending_ticks']} pending at stop",
+                f"Delivery     {server['full'] + server['deltas']:,}/{server['snapshot_attempts']:,} snapshots sent   "
+                f"{min(p['snapshots'] for p in clients):,} minimum received per client",
+                f"Load         {min(p['inputs'] for p in clients) / result['seconds']:.1f} minimum inputs/s per player   "
+                f"{server['inputs'] / (len(clients) * result['seconds']):.1f} average accepted   "
+                f"{min(p['snapshots'] for p in clients) / result['seconds']:.1f} minimum snapshots/s installed",
+            ]
+            if "p99_completion_us" in server:
+                lines.append(
+                    f"Completion   {server['p99_completion_us'] / 1000:.2f} ms p99 from scheduled start   "
+                    f"{server['max_completion_us'] / 1000:.2f} ms worst"
+                )
+        if result.get("paused_us"):
+            lines.append(
+                f"Test pause   {result['paused_us'] / 1000:.1f} ms with the server stopped"
+            )
         groups = []
         if affected < len(clients):
             groups.append(feedback_group(clients[affected:], "regular"))
@@ -605,6 +783,22 @@ def summary(result):
             f"Orders       {server['orders']:,} applied   {server['late']:,} late   "
             f"{server['deferred']:,} deferred   {server['rejected']:,} rejected",
         ]
+    resources = result.get("resources", {})
+    usage = resources.get("server")
+    if usage and usage.get("peak_kib"):
+        detail = f"Server       {usage['cpu_seconds']:.2f} CPU s   {usage['peak_kib'] / 1024:.1f} MiB peak RSS"
+        if "server_cpu_steal_percent" in resources:
+            detail += f"   {resources['server_cpu_steal_percent']:.2f}% CPU steal"
+        lines.append(detail)
+    if workers:
+        gateway = result["gateway"]
+        client_drops = ""
+        if "clients" in gateway:
+            client_drops = f"   {gateway['clients'].get('dropped', 0):,} client tunnel drops"
+        lines.append(
+            f"QUIC         {gateway['admitted']} authenticated sessions   "
+            f"{gateway.get('dropped', 0):,} gateway drops{client_drops}"
+        )
     lines += [
         f"Recovery     reconnects {sum(c['reconnects'] for c in clients)}   "
         f"repairs {sum(c['repairs' if fps else 'desyncs'] for c in clients)}",
@@ -653,6 +847,22 @@ def main():
         help="pin the server and bots to disjoint CPU sets",
     )
     parser.add_argument(
+        "--stall-ms",
+        type=int,
+        default=0,
+        help="FPS only, pause just the server for 100..500 ms once during play",
+    )
+    parser.add_argument(
+        "--require-realtime",
+        action="store_true",
+        help="FPS only, fail on rate drift, slow p99, unfinished catch-up, low occupancy or server drops",
+    )
+    parser.add_argument(
+        "--max-late-percent",
+        type=float,
+        help="FPS only, limit the fraction of ticks finishing late, including scheduling (0..100)",
+    )
+    parser.add_argument(
         "--secure",
         action="store_true",
         help="run each client over a separate QUIC connection",
@@ -665,8 +875,7 @@ def main():
     parser.add_argument(
         "--gateways",
         type=int,
-        default=1,
-        help="split encrypted players over separate gateway processes",
+        help="encrypted gateway processes (default one per 32 players)",
     )
     parser.add_argument(
         "--outage",
@@ -679,13 +888,23 @@ def main():
         "--summary", action="store_true", help="print a short report in place of JSON"
     )
     args = parser.parse_args()
-    limit = 16 if args.game == "fps" else 8
+    limit = 64 if args.game == "fps" else 8
     if not (2 <= args.players <= limit and 16 <= args.units <= 8192 and 5 <= args.seconds <= 900):
         parser.error(f"use 2..{limit} players, 16..8192 units and 5..900 seconds")
     if not 20 <= args.snapshot_hz <= 60 or (args.game == "rts" and args.snapshot_hz != 20):
         parser.error("--snapshot-hz selects 20..60 Hz for FPS matches")
     if args.buffer_ticks is not None and (args.game == "rts" or not 0 <= args.buffer_ticks <= 7):
         parser.error("--buffer-ticks selects a 0..7 tick backlog for FPS matches")
+    if args.stall_ms and not 100 <= args.stall_ms <= 500:
+        parser.error("--stall-ms selects 100..500 ms")
+    if (args.stall_ms or args.require_realtime) and args.game != "fps":
+        parser.error("use --stall-ms and --require-realtime with fps")
+    if args.max_late_percent is not None and (
+        args.game != "fps" or not 0 <= args.max_late_percent <= 100
+    ):
+        parser.error("--max-late-percent selects 0..100 for fps")
+    if args.gateways is None:
+        args.gateways = (args.players + PER_GATEWAY - 1) // PER_GATEWAY if args.secure else 1
     if not 1 <= args.gateways <= args.players or (args.gateways != 1 and not args.secure):
         parser.error("use --secure and 1..players gateways")
     if args.shared_world and args.game == "rts":
@@ -720,6 +939,15 @@ def main():
             summary(result) if args.summary else json.dumps(result, sort_keys=True),
             flush=True,
         )
+        try:
+            if args.stall_ms:
+                verify_stall(result["server"], args.stall_ms, result["paused_us"])
+            if args.require_realtime:
+                verify_realtime(result["server"], args.players, args.seconds)
+            if args.max_late_percent is not None:
+                verify_deadlines(result["server"], args.max_late_percent)
+        except AssertionError as error:
+            parser.exit(1, f"FPS timing check failed. {error}\n")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,9 @@
 
 Use [lockstep](../src/server/lockstep.goose) when every participant can simulate the same result from the same world and orders. A strategy game can send a squad order once and advance thousands of units locally. The server decides which commands belong to each turn. The [example simulation](../examples/strategy.goose) uses integer arithmetic and a fixed traversal order.
 
-A match has **1–16 logical slots**. Keep the mapping from player handles to slots in your game. A reconnect may get a new network handle and still own the same slot. A turn carries one command of 1–16 bytes per slot, or a no-op. Even the largest encoded turn fits in a single reliable message.
+The lockstep coordinator supports **1–16 logical slots**. Keep the mapping from player handles to slots in your game. A reconnect may get a new network handle and still own the same slot. A turn carries one command of 1–16 bytes per slot, or a no-op. Even the largest coordinated turn fits in one reliable message.
+
+Games that send snapshots can record **up to 64 slots** in a local replay. The [FPS server](../examples/fps.goose) builds one `lockstep::Turn` from the inputs it actually simulated. Clients receive filtered snapshots. The full turn stays on the server for replay.
 
 ## Run one turn
 
@@ -78,6 +80,13 @@ For larger simulations, check `expected(cursor, turn)`, step into scratch storag
 
 [Replay journals](../src/server/replay.goose) use caller-owned memory. `begin(storage, game, players, completed_turn, checkpoint)` copies a 1-byte to 16 MiB checkpoint. The game identifier is a `u32` chosen by your application. Change it when command semantics, rules or state representation change.
 
+| Use | Maximum slots | Maximum encoded turn |
+| --- | ---: | ---: |
+| Coordinator and ordered catch-up | 16 (`lockstep::MAX_PLAYERS`) | 360 bytes (`lockstep::MAX_BATCH`) |
+| Local turn codec and journal | 64 (`lockstep::MAX_TURN_PLAYERS`) | 1,368 bytes (`lockstep::MAX_TURN_BYTES`) |
+
+For a larger journal, fill `turn.commands` directly and set `turn.players` to the slot count in the checkpoint. Each nonempty command must have the current turn number. Leave unused commands at their default values. Ordered catch-up refuses streams over 16 slots because a later turn could exceed the 512-byte reliable message limit.
+
 - `append(log, turn)` requires a consecutive number and the previous state checksum. Reserve `2 + lockstep::encoded_size(turn)` bytes. A failed append leaves the segment unchanged. For capacity exhaustion, save the segment and start another with a fresh checkpoint. The recorded history contains finalized turns only.
 - `bytes(log)` borrows the used prefix. Copy or save it before the next write, which updates the header. Keep persistence work off the simulation loop. `reopen(storage, used, game)` checks an existing prefix for continued appends.
 - `open(bytes, game)` checks the entire segment, including sizes, version, checksums and turn continuity. It borrows immutable bytes. Validate the checkpoint using your game decoder before use. The file cursor advances through recorded claims. Use a separate simulation cursor and verify each resulting world.
@@ -96,7 +105,7 @@ All integers are little-endian. Every frame begins with two ASCII bytes and a on
 | Frame | Remaining fields, in order |
 | --- | --- |
 | `GC` command, 17–32 bytes | Body length u8, turn u64, revision u32, body |
-| `GT` authoritative turn, 25–360 bytes | Slots u8, turn u64, prior and resulting checksums u32 each, one entry per slot in ascending order, checksum u32 of all preceding frame bytes |
+| `GT` authoritative turn, 25–1,368 bytes | Slots u8, turn u64, prior and resulting checksums u32 each, one entry per slot in ascending order, checksum u32 of all preceding frame bytes |
 | Slot entry | Zero byte for no-op. Otherwise length u8, revision u32, body |
 | `GR` journal header, 36 bytes | Slots u8, game u32, completed turn u64, checkpoint length u32, checkpoint checksum u32, record count u32, total bytes u32, checksum u32 of the first 32 header bytes |
 | Journal body | Checkpoint followed by records. Each record is a u16 byte count and a complete `GT` frame |

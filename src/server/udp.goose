@@ -9,6 +9,7 @@ import server.address;
 
 extern fn server_watch_stop() -> i64;
 extern fn server_unwatch_stop(fd: i64);
+extern fn server_send_batch(rows: const u8[:], fd: i64) -> i64;
 
 // Linux sockaddr_in and sockaddr_in6 on x64 and arm64. Family and scope
 // are little-endian. Port and address are in network byte order.

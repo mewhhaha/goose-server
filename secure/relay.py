@@ -7,6 +7,7 @@ import secrets
 import socket
 import time
 
+from qh3._hazmat import UdpSocketState
 from qh3.asyncio import QuicConnectionProtocol
 from qh3.asyncio.server import QuicServer
 from qh3.quic import events
@@ -118,6 +119,7 @@ class Link(QuicConnectionProtocol):
         self.authenticated = False
         self.control = bytearray()
         self.sock = None
+        self.receiver = None
         self.peer = None
         self.identity = None
         self.nonce = None
@@ -150,6 +152,7 @@ class Link(QuicConnectionProtocol):
         self.timeout.cancel()
         if self.sock is not None:
             self.loop.remove_reader(self.sock.fileno())
+            self.receiver = None
             self.sock.close()
             self.sock = None
         if self.gateway is not None and self.authenticated:
@@ -267,6 +270,10 @@ class Link(QuicConnectionProtocol):
                     self.sock.connect((LOOPBACK, self.gateway.game_port))
                 else:
                     self.sock.bind((LOOPBACK, self.local_port))
+                try:
+                    self.receiver = UdpSocketState(self.sock.fileno())
+                except (OSError, NotImplementedError):
+                    self.receiver = None
                 self.loop.add_reader(self.sock.fileno(), self.from_game)
             except OSError:
                 self.close(1, "local socket unavailable")
@@ -282,14 +289,48 @@ class Link(QuicConnectionProtocol):
         if self.sock is None or self.closing():
             return
         try:
-            # One extra byte detects oversize datagrams. Never forward a prefix.
-            data, peer = self.sock.recvfrom(MTU + 1)
+            # A single recvmmsg returns the packets already queued for this
+            # peer. Never sleep to batch. Keep the one-byte oversize check
+            # on platforms without native UDP receive support.
+            if self.receiver is not None:
+                packets = self.receiver.recv()
+            else:
+                packets = [self.sock.recvfrom(MTU + 1)]
+        except BlockingIOError:
+            return
         except OSError:
             self.stats["dropped"] += 1
             return
-        if not data or len(data) > MTU or not self.outbound.take():
+        try:
+            pending = []
+            for data, peer in packets:
+                # Coalesce only game UPDATEs already in this read. Flush
+                # before a control packet could replace the pinned peer.
+                batch = len(packets) > 1 and data[:4] == b"GS\x01\x06"
+                if pending and not batch:
+                    self.flush_game(pending)
+                if self.sock is None:
+                    return  # A previous send closed this link.
+                if not self.admit_packet(data, peer):
+                    self.stats["dropped"] += 1
+                elif batch:
+                    pending.append(data)
+                    if len(pending) == MARK_EVERY:
+                        self.flush_game(pending)
+                elif self.forward(data):
+                    self.stats["sent"] += 1
+                    self.unpin_on_bye(data)
+                else:
+                    self.stats["dropped"] += 1
+            if pending:
+                self.flush_game(pending)
+        except (ValueError, QuicConnectionError):
             self.stats["dropped"] += 1
-            return
+            self.close(1, "transport unavailable")
+
+    def admit_packet(self, data, peer):
+        if not data or len(data) > MTU or not self.outbound.take():
+            return False
         if self.gateway is None:
             now = self.loop.time()
             hello = (len(data) == 32 and data[:24] == b"GS\x01\x01" + bytes(20)
@@ -298,8 +339,7 @@ class Link(QuicConnectionProtocol):
                 # A restarted game often gets a new ephemeral port. Pin one
                 # peer until BYE, or accept a fresh HELLO after silence.
                 if self.peer is not None and not (hello and now - self.last_local >= 2):
-                    self.stats["dropped"] += 1
-                    return
+                    return False
                 self.peer = peer
                 self.nonce = self.join_token = self.identity = None
             if hello and data[24:] != self.nonce:
@@ -310,45 +350,57 @@ class Link(QuicConnectionProtocol):
                   and data[24:32] == self.nonce and self.identity is None):
                 self.join_token = data[8:24]
             self.last_local = now
-        try:
-            if not self.forward(data):
-                self.stats["dropped"] += 1
-                return
-        except (ValueError, QuicConnectionError):
-            self.stats["dropped"] += 1
-            self.close(1, "transport unavailable")
-            return
-        self.stats["sent"] += 1
-        self.unpin_on_bye(data)
+        return True
 
-    def forward(self, data):
-        # qh3 reports stream backlog separately from unreliable frames.
-        # Avoid queueing under congestion. Also impose an absolute window
-        # including in-flight data, even if the native transport stalls.
+    def flush_game(self, pending):
+        while pending:
+            count = self.forward(*pending)
+            if not count:
+                self.stats["dropped"] += len(pending)
+                pending.clear()
+                return
+            self.stats["sent"] += count
+            self.stats["batched"] += count - 1
+            del pending[:count]
+
+    def forward(self, data, *more):
+        """Return the number of frames submitted, stopping at a PING marker."""
+        # qh3 queues DATAGRAMs separately from streams. Reserve enough
+        # congestion credit for one full QUIC packet per frame, even when
+        # small frames could share a packet. Stop at a cumulative marker.
         quic = self._quic
         core = quic._core
         path = core.active_path
-        if (path[5] < UDP_SIZE
-                or core.bytes_in_flight + UDP_SIZE > core.congestion_window
-                or (self._transport is not None
-                    and self._transport.get_write_buffer_size() >= MAX_QUEUED * UDP_SIZE)):
-            return False
-        if (self.submitted - self.acked >= MAX_OUTSTANDING
-                or len(self.stalls) >= MAX_QUEUED):
+        if path[5] < UDP_SIZE:
+            return 0
+        credit = (core.congestion_window - core.bytes_in_flight) // UDP_SIZE
+        if self._transport is not None:
+            buffered = self._transport.get_write_buffer_size()
+            credit = min(credit, (MAX_QUEUED * UDP_SIZE - buffered) // UDP_SIZE)
+        if credit <= 0:
+            return 0
+        credit = min(credit, MAX_OUTSTANDING - (self.submitted - self.acked),
+                     MAX_QUEUED - len(self.stalls))
+        if credit <= 0:
             # Lost PINGs need not be retransmitted by QUIC. Bound our own
             # marker retries and allow a recovered path to return credit.
             now = self.loop.time()
             if now >= self.next_probe:
                 if self.probes == MAX_PROBES:
                     self.close(1, "transport stalled")
-                    return False
+                    return 0
                 self.next_probe = now + 1
                 self.probes += 1
                 quic.send_ping(self.submitted)
                 self.transmit()
-            return False
+            return 0
+        count = min(1 + len(more), credit, MARK_EVERY - self.submitted % MARK_EVERY)
         quic.send_datagram_frame(data)
-        self.submitted += 1
+        total = len(data)
+        for frame in more[:count - 1]:
+            quic.send_datagram_frame(frame)
+            total += len(frame)
+        self.submitted += count
         # qh3 2.1.2 enqueues PING behind DATAGRAMs in the same FIFO.
         # An ACK for this marker proves earlier frames left the queue.
         # It says nothing about whether game data reached the recipient.
@@ -356,12 +408,12 @@ class Link(QuicConnectionProtocol):
         if marked:
             quic.send_ping(self.submitted)
         self.transmit()
-        if core.active_path[3] < path[3] + len(data):
-            self.stalls.append(self.submitted)
+        if core.active_path[3] < path[3] + total:
+            self.stalls.extend(range(self.submitted - count + 1, self.submitted + 1))
             if not marked:
                 quic.send_ping(self.submitted)
                 self.transmit()
-        return True
+        return count
 
     def current_reply(self, data):
         # A previous game's UPDATE, PING or WELCOME may still be in flight

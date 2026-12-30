@@ -6,7 +6,11 @@ import std;
 import binary;
 import server.wire;
 
+// Coordinator rows and ordered batches have a smaller bound than local
+// turn records. Snapshot-based games journal more seats without sending
+// those records through the reliable message window.
 const MAX_PLAYERS: i64 = 16;
+const MAX_TURN_PLAYERS: i64 = 64;
 const MAX_COMMAND: i64 = 16;
 const WINDOW: i64 = 32;
 const MAX_TURN: i64 = 0x7fffffffffffffff;
@@ -34,7 +38,7 @@ struct Turn {
     number: i64 = 0,
     before: u32 = 0,
     after: u32 = 0,
-    commands: Command[MAX_PLAYERS] = [Command {}; MAX_PLAYERS],
+    commands: Command[MAX_TURN_PLAYERS] = [Command {}; MAX_TURN_PLAYERS],
 }
 
 struct Coordinator {
@@ -147,7 +151,8 @@ fn advance(c: Coordinator&, t: Turn&, before: u32, require_all: bool = false) ->
     if count < 0 || (require_all && count > 0) { return false; }
     c.turn++;
     let row .= c.queued[c.turn % WINDOW];
-    t = Turn { players: c.players, number: c.turn, before: before, commands: row, .. };
+    t = Turn { players: c.players, number: c.turn, before: before, .. };
+    t.commands[..c.players].copy_from(row[..c.players]);
     row = [Command {}; MAX_PLAYERS];
     return true;
 }
@@ -159,6 +164,7 @@ const MAX_COMMAND_BYTES: i64 = COMMAND_HEADER + MAX_COMMAND;
 const BATCH_HEADER: i64 = 20;
 const TRAILER: i64 = 4;
 const MAX_BATCH: i64 = BATCH_HEADER + MAX_PLAYERS * (5 + MAX_COMMAND) + TRAILER;
+const MAX_TURN_BYTES: i64 = BATCH_HEADER + MAX_TURN_PLAYERS * (5 + MAX_COMMAND) + TRAILER;
 
 fn put_turn(out: u8[:], at: i64, number: i64) {
     wire::put32(out, at, number as! u32);
@@ -194,7 +200,7 @@ fn decode_command(data: const u8[:], out: Command&) -> bool {
 // A GT batch has exactly one entry per slot. The position is the slot id.
 // Missing slots use one zero byte. No native struct padding is serialized.
 fn encoded_size(t: const Turn&) -> i64 {
-    if t.players < 1 || t.players > MAX_PLAYERS || t.number < 1 { return 0; }
+    if t.players < 1 || t.players > MAX_TURN_PLAYERS || t.number < 1 { return 0; }
     var n = BATCH_HEADER + t.players + TRAILER;
     for &order, i in t.commands {
         if order.data.len == 0 {
@@ -208,7 +214,7 @@ fn encoded_size(t: const Turn&) -> i64 {
 }
 
 fn encode(out: u8[:], t: const Turn&) -> i64 {
-    const assert MAX_BATCH < 512, "reserve an application type byte";
+    const assert MAX_TURN_BYTES <= 0xffff, "journal lengths use two bytes";
     let size = encoded_size(t);
     if size == 0 || size > out.len { return 0; }
     out[0] = 'G';
@@ -237,13 +243,13 @@ fn encode(out: u8[:], t: const Turn&) -> i64 {
 // A failed decode leaves out untouched. Check every variable-length field
 // before slicing, even if the caller supplied a matching checksum.
 fn decode(data: const u8[:], out: Turn&) -> bool {
-    if data.len < BATCH_HEADER + 1 + TRAILER || data.len > MAX_BATCH { return false; }
+    if data.len < BATCH_HEADER + 1 + TRAILER || data.len > MAX_TURN_BYTES { return false; }
     if data[0] != 'G' || data[1] != 'T' || data[2] != VERSION { return false; }
     let end = data.len - TRAILER;
     if binary::u32le(data, end) != checksum(data[..end]) { return false; }
     let players: i64 = data[3];
     let number = binary::u64le(data, 4) as! i64;
-    if players < 1 || players > MAX_PLAYERS || number < 1 { return false; }
+    if players < 1 || players > MAX_TURN_PLAYERS || number < 1 { return false; }
     var t = Turn {
         players: players,
         number: number,
@@ -270,15 +276,20 @@ fn decode(data: const u8[:], out: Turn&) -> bool {
     return true;
 }
 
-// Check the starting state before running any game logic. Commit only
-// after comparing the local post-step checksum with the server's.
-fn expected(c: const Cursor&, t: const Turn&) -> bool {
+// Check continuity only. Pair with encode or decode to validate the
+// commands once when writing or reading a record.
+fn follows(c: const Cursor&, t: const Turn&) -> bool {
     return c.turn >= 0 &&
         c.turn < MAX_TURN &&
         t.number == c.turn + 1 &&
         t.players == c.players &&
-        t.before == c.checksum &&
-        encoded_size(t) > 0;
+        t.before == c.checksum;
+}
+
+// Check the starting state before running any game logic. Commit only
+// after comparing the local post-step checksum with the server's.
+fn expected(c: const Cursor&, t: const Turn&) -> bool {
+    return follows(c, t) && encoded_size(t) > 0;
 }
 
 fn verify(c: Cursor&, t: const Turn&, local: u32) -> bool {

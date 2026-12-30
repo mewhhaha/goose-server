@@ -244,7 +244,14 @@ fn wait(c: Client&, max_us: i64) -> Event {
         let now = now_us();
         if now - start >= max_us { return Event.Idle; }
         var wake = c.service_us;
-        if !connected(c) { wake = min(wake, c.deadline_us); }
+        if !connected(c) {
+            wake = min(wake, c.deadline_us);
+        } else if ordered::pending(c.peer.tx) == 0 && !c.peer.blocked {
+            // Nothing is due to retransmit. Socket readiness still wakes
+            // us immediately for incoming packets.
+            let maintenance = min(c.peer.next_ping_us, c.peer.last_receive_us + c.policy.timeout_us);
+            wake = max(wake, maintenance);
+        }
         let us = min(max_us - (now - start), max(0, wake - now));
         let status = udp::wait_us(c.io.socket, us);
         if status < 0 && status != -4 { return Event.Error { status }; }

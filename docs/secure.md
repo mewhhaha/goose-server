@@ -76,6 +76,8 @@ Both peers negotiate ALPN `goose-datagram-v1`. The gateway requires QUIC Retry a
 
 Each nonempty game packet travels in one QUIC DATAGRAM. Delivery and ordering remain best effort. Goose keeps its own sequence numbers and retries for reliable actions. Control-stream setup adds startup latency. Measure gameplay over the actual tunnel and network before sizing a deployment.
 
+On Linux the adapter uses qh3’s batched UDP transport. A burst of already queued Goose UPDATEs on one local socket can share a QUIC transmit call. Each remains a separate DATAGRAM frame. The adapter submits at most four together, reserves transport credit per frame and flushes before a control message. It adds no batching delay. `batched` counts transmit calls saved and `dropped` counts frames discarded at the adapter.
+
 A client tunnel serves one local UDP peer at a time. It checks a Goose challenge against the current HELLO nonce, a WELCOME or REFUSE against the current JOIN token, and subsequent packets against the admitted player handle and token. It discards delayed replies from previous sessions, including when a relay keeps the same local port. A matching Goose v1 BYE in either direction frees the local peer slot immediately. If the game process vanished, a fresh HELLO from a different port can take over after two seconds without local input. A previous game session can still occupy a server slot until its game timeout. Keep retrying the handshake or use your game's authorized reconnect logic.
 
 SIGINT and SIGTERM close the private sockets and QUIC connections. The client allows one second for final transport cleanup after requesting closure. The adapters print counters to stderr on shutdown. If the connection drops, restart the client tunnel and rejoin the game. An unclean disconnect can leave a credential busy until the QUIC idle timeout. A supervisor should use backoff and wait for `ready PORT` before restarting the game client.
@@ -100,9 +102,15 @@ These caps bound application work per connection. They do not establish player c
 
 ## Distribute gateway work
 
-Each gateway runs one asyncio event loop. When gateway CPU time or input confirmation delays increase, measure a match with several processes alongside the same game. For example, `./games.sh fps --secure --gateways 4 --players 16 --snapshot-hz 60 --isolate --seconds 30` runs four gateways on distinct local ports, each serving four players. Compare it with the same command using `--gateways 1`.
+Each gateway runs one asyncio event loop. The benchmark defaults to one gateway per 32 encrypted clients. Supply `--gateways` for an explicit count. When gateway CPU time or input confirmation delays increase, measure a match with several processes alongside the same game. For example, `./games.sh fps --secure --gateways 4 --players 16 --snapshot-hz 60 --isolate --seconds 30` runs four gateways on distinct local ports, each serving four players. Compare it with the same command using `--gateways 1`.
 
 In a deployment, give each process a different external UDP port or address and a **disjoint credential directory**. Give each player the endpoint that accepts their token. Use the same private game address. Admission limits and duplicate-connection checks are local to each process. Pointing all workers at one token directory would permit a client to connect on every worker. Rotate credentials separately for each directory and signal the correct worker.
+
+For local load tests above 16 players the runner groups up to eight client tunnels for the same gateway on each client event loop. Each player still has its own credential, authenticated QUIC connection and loopback UDP socket. The `clients` subcommand accepts one `--token` per connection and prints the bound ports in token order only after all are admitted. Use the regular `client` subcommand for a single player.
+
+With `--isolate`, the simulator reserves one logical CPU for the game server. Above 16 players, if there are enough CPUs for each gateway plus two more for clients, it assigns a distinct CPU to each gateway. All client tunnel groups share the remaining CPUs. The native players can use any CPU except the game's. The JSON report gives each gateway's CPU in `resources.gateway_cpus` and the shared set in `resources.tunnel_cpus`. Empty lists mean the OS scheduled those processes across the available set.
+
+Simulating both ends of 64 encrypted connections can saturate a shared benchmark machine. Inspect the worst player's feedback as well as the median. Run clients on separate hosts before estimating public capacity.
 
 ## Verify the adapter
 
@@ -117,4 +125,4 @@ For a longer encrypted match, try `./games.sh fps --players 8 --seconds 30 --sec
 
 Set `BUILD_DIR` consistently across scripts to change the build location. Set `PYTHON` for `setup.sh` to choose an interpreter. The installer uses only wheels and checks pinned package hashes in [requirements.txt](../secure/requirements.txt). After upgrading an existing deployment, run `./secure/setup.sh` on both ends. The match runner and test scripts refresh their environment automatically when the lock changes.
 
-For dependency updates, regenerate the lock from [requirements.in](../secure/requirements.in) using the command in the lock header, create a fresh environment and run the complete suite. [The adapter](../secure/relay.py) depends on qh3 2.1.2 internals for the protocol table, connection lifecycle, negotiated parameters, active path counters and congestion credit. Check that the library still enqueues DATAGRAM and PING frames in order before changing versions.
+For dependency updates, regenerate the lock from [requirements.in](../secure/requirements.in) using the command in the lock header, create a fresh environment and run the complete suite. [The adapter](../secure/relay.py) depends on qh3 2.1.2 internals for the protocol table, connection lifecycle, negotiated parameters, active path counters, congestion credit and optimized UDP sockets. Check that the library still enqueues DATAGRAM and PING frames in order before changing versions.

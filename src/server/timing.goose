@@ -18,34 +18,56 @@ struct Ticker {
     skipped: i64 = 0,
     late_us: i64 = 0,
     max_late_us: i64 = 0,
+    preserve_ticks: bool = false,
+    behind: i64 = 0,
+    max_behind: i64 = 0,
+    catch_up_steps: i64 = 0,
 }
 
 // Microsecond clocks can distinguish at most a million ticks per second.
-fn ticker(hz: i64, max_catch_up: i64, now_us: i64) -> Ticker {
+fn ticker(hz: i64, max_catch_up: i64, now_us: i64, preserve_ticks: bool = false) -> Ticker {
     return Ticker {
         hz: clamp(hz, 1, SECOND_US),
         max_catch_up: max(max_catch_up, 1),
         origin_us: max(now_us, 0),
+        preserve_ticks: preserve_ticks,
         ..
     };
 }
 
-// Call in a loop with one clock sample for the whole batch. A stall drops
-// the oldest steps first. Every true result consumes exactly one live step.
-fn due(t: Ticker&, now_us: i64) -> bool {
-    if now_us <= t.origin_us { return false; }
+// Count all elapsed tick boundaries, independently of simulation progress.
+fn target_tick(t: const Ticker&, now_us: i64) -> i64 {
+    if now_us <= t.origin_us { return 0; }
     let elapsed = now_us - t.origin_us;
     // floor(elapsed * hz / 1e6), without multiplying the entire elapsed
     // time. This also keeps fractional ticks on phase at rates like 60 Hz.
-    let target = elapsed / SECOND_US * t.hz + elapsed % SECOND_US * t.hz / SECOND_US;
+    return elapsed / SECOND_US * t.hz + elapsed % SECOND_US * t.hz / SECOND_US;
+}
+
+// Absolute start time of the current tick. It cannot exceed the clock
+// reading that made the step due, even near the signed timestamp limit.
+fn scheduled_us(t: const Ticker&) -> i64 {
+    let seconds = t.tick / t.hz;
+    let fraction = (t.tick % t.hz * SECOND_US + t.hz - 1) / t.hz;
+    return t.origin_us + seconds * SECOND_US + fraction;
+}
+
+// Each successful call yields exactly one step. The default policy drops
+// the oldest excess steps. With preservation enabled, leave remaining
+// steps due on the original timeline. No queue of pending events is needed.
+fn due(t: Ticker&, now_us: i64) -> bool {
+    let target = target_tick(t, now_us);
     if target <= t.tick { return false; }
-    let drop = max(0, target - t.tick - t.max_catch_up);
+    let drop = if t.preserve_ticks { 0 } else {
+        max(0, target - t.tick - t.max_catch_up)
+    };
     t.previous_tick = t.tick;
     t.skipped += drop;
     t.tick += drop + 1;
-    let seconds = t.tick / t.hz;
-    let fraction = (t.tick % t.hz * SECOND_US + t.hz - 1) / t.hz;
-    t.late_us = elapsed - seconds * SECOND_US - fraction;
+    t.behind = target - t.tick;
+    t.max_behind = max(t.max_behind, t.behind);
+    if t.behind > 0 { t.catch_up_steps++; }
+    t.late_us = now_us - scheduled_us(t);
     t.max_late_us = max(t.max_late_us, t.late_us);
     return true;
 }

@@ -68,8 +68,8 @@ host=$(realpath "$host")
 backend=${BACKEND:-x64}
 cpu=()
 case $backend in
-    x64) arch=x64; sigmask=14; signalfd=289; cpu=(--target-cpu x86-64-v2) ;;
-    aarch64) arch=arm64; sigmask=135; signalfd=74 ;;
+    x64) arch=x64; sigmask=14; signalfd=289; sendmmsg=307; cpu=(--target-cpu x86-64-v2) ;;
+    aarch64) arch=arm64; sigmask=135; signalfd=74; sendmmsg=269 ;;
     *) echo "Use BACKEND=x64 or BACKEND=aarch64" >&2; exit 2 ;;
 esac
 opt=${OPT:--O2}
@@ -80,7 +80,7 @@ case $opt in
     *) echo "Use OPT=-O0, -O1 or -O2" >&2; exit 2 ;;
 esac
 
-# Build the bundled Linux host with a small, optional signalfd extension.
+# Build the bundled Linux host with signalfd and UDP sendmmsg extensions.
 mkdir "$work/host"
 ln -s "$host/calls.goose" "$host/$arch" "$work/host/"
 cp "$root/host/stop.goose" "$work/host/"
@@ -88,6 +88,7 @@ cat > "$work/host/platform.goose" <<PLATFORM
 import $arch.numbers;
 let SIGPROCMASK: i64 = $sigmask;
 let SIGNALFD4: i64 = $signalfd;
+let SENDMMSG: i64 = $sendmmsg;
 PLATFORM
 "$compiler" "$work/host/stop.goose" --library --target wasm-direct --wasm-memory64 \
     --wasm-fixed-regions --wasm-max-pages 32 --wasm-outline -O2 -o "$work/host.wasm"

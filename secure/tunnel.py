@@ -7,16 +7,20 @@ import ipaddress
 import logging
 from pathlib import Path
 import signal
+import socket
 import ssl
 import sys
 
 import certifi
 from qh3.asyncio import connect
+from qh3.asyncio._transport import create_optimized_datagram_transport
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 
 from credentials import MAX_CLIENTS, initialize, issue, load_clients, private_file, read_token
-from relay import Gateway, Link, LOOPBACK, configuration
+from relay import Gateway, Link, LOOPBACK, UDP_SIZE, configuration
+
+MAX_GROUP = 8
 
 
 def number(low, high):
@@ -44,12 +48,17 @@ def arguments():
     server.add_argument("--key", type=Path, required=True, help="private key in PEM format")
     server.add_argument("--clients", type=Path, required=True, help="directory of .token files")
     client = commands.add_parser("client", help="expose a verified gateway on 127.0.0.1")
-    client.add_argument("--host", required=True, help="gateway hostname or IP")
-    client.add_argument("--port", type=number(1, 65535), default=7443)
+    group = commands.add_parser("clients", help="run up to eight independent test clients together")
+    for sub in (client, group):
+        sub.add_argument("--host", required=True, help="gateway hostname or IP")
+        sub.add_argument("--port", type=number(1, 65535), default=7443)
+        sub.add_argument("--ca", type=Path, help="trust only this CA bundle (default: certifi)")
+        sub.add_argument("--server-name", help="expected certificate name (default: --host)")
     client.add_argument("--local-port", type=number(0, 65535), default=7778)
     client.add_argument("--token", type=Path, required=True, help="private .token file")
-    client.add_argument("--ca", type=Path, help="trust only this CA bundle (default: certifi)")
-    client.add_argument("--server-name", help="expected certificate name (default: --host)")
+    group.set_defaults(local_port=0)
+    group.add_argument("--token", type=Path, required=True, action="append",
+                       help="one private .token file per player, in local port order")
     return parser.parse_args()
 
 
@@ -63,9 +72,19 @@ async def gateway(args):
         raise ValueError("use a certificate chain and its matching unencrypted PEM key") from exc
     service = Gateway(config, args.game_port, load_clients(args.clients))
     loop = asyncio.get_running_loop()
-    transport, _ = await loop.create_datagram_endpoint(
-        lambda: service, local_addr=(str(args.listen), args.port)
-    )
+    # Use the same qh3 2.1.2 transport as its client. On Linux it drains a
+    # burst with recvmmsg, still passing each datagram through Gateway's
+    # admission checks and qh3's normal connection routing.
+    family = socket.AF_INET if args.listen.version == 4 else socket.AF_INET6
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        sock.bind((str(args.listen), args.port))
+        transport, _ = await create_optimized_datagram_transport(
+            loop, lambda: service, sock=sock, gro_segment_size=UDP_SIZE
+        )
+    except BaseException:
+        sock.close()
+        raise
     reload_clients = asyncio.Event()
     loop.add_signal_handler(signal.SIGHUP, reload_clients.set)
     try:
@@ -86,10 +105,9 @@ async def gateway(args):
         print("gateway closed", dict(service.stats), file=sys.stderr)
 
 
-async def client(args):
+async def client(args, token, announce):
     if not args.host.strip():
         raise ValueError("gateway host is required")
-    token = read_token(args.token)
     config = configuration(client=True)
     config.server_name = args.server_name or args.host
     config.verify_mode = ssl.CERT_REQUIRED
@@ -111,13 +129,45 @@ async def client(args):
         await link.ready.wait()
         if link.sock is None:
             raise ValueError("admission, datagram capacity, or local bind failed")
-        print("ready", link.sock.getsockname()[1], flush=True)
+        announce(link.sock.getsockname()[1])
         try:
             await link.wait_closed()
         finally:
             print("client closed", dict(link.stats), file=sys.stderr)
         if link.error:
             raise ValueError("gateway connection lost")
+
+
+async def clients(args):
+    # Share an event loop only. Each player owns distinct TLS state, a QUIC
+    # connection, two UDP sockets and a private grant. Publish ports once
+    # every handshake succeeds, in --token order regardless of completion.
+    if len(args.token) > MAX_GROUP:
+        raise ValueError(f"use at most {MAX_GROUP} tokens per process")
+    tokens = [read_token(path) for path in args.token]
+    if len(set(tokens)) != len(tokens):
+        raise ValueError("use a distinct credential for each player")
+    ports = [None] * len(tokens)
+
+    def announce(index, port):
+        ports[index] = port
+        if all(ports):
+            print("ready", *ports, flush=True)
+
+    tasks = [asyncio.create_task(client(args, token, partial(announce, index)))
+             for index, token in enumerate(tokens)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+        if not all(ports):
+            raise ValueError("gateway connection lost during setup")
+    finally:
+        # A denied or lost link stops this test group. Drain all connections
+        # concurrently to keep shutdown bounded by the single-link timeout.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def serve(args):
@@ -127,7 +177,9 @@ async def serve(args):
         loop.add_signal_handler(sig, task.cancel)
     try:
         if args.command == "client":
-            await client(args)
+            await client(args, read_token(args.token), partial(print, "ready", flush=True))
+        elif args.command == "clients":
+            await clients(args)
         else:
             await gateway(args)
     except asyncio.CancelledError:

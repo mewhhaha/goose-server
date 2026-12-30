@@ -64,9 +64,9 @@ fn admission() {
 
 // A permanently overdue simulation must still read the socket. An
 // unlimited stream of invalid packets must also yield back to the caller.
-fn fairness() {
+fn fairness(preserve: bool) {
     var game = server::Server {};
-    assert(game.listen(0, server::Config { max_players: 1, .. }) == 0);
+    assert(game.listen(0, server::Config { max_players: 1, preserve_ticks: preserve, .. }) == 0);
     defer {
         game.close();
     }
@@ -84,7 +84,11 @@ fn fairness() {
     game.timer.origin_us = server::now_us() - 1000000;
     match game.poll() {
         Tick t => {
-            assert(t.number >= 57 && game.timer.skipped >= 56);
+            if preserve {
+                assert(t.number == 1 && game.timer.skipped == 0 && game.timer.behind >= 59);
+            } else {
+                assert(t.number >= 57 && game.timer.skipped >= 56);
+            }
         },
         _ => {
             abort("tick starvation");
@@ -97,9 +101,75 @@ fn fairness() {
     assert(game.stats().malformed == 2 * server::RECEIVE_BATCH);
 }
 
+// A busy catch-up pass gets one room's worth of datagrams, then has to
+// simulate. An empty socket ends the pass without delaying the next tick.
+fn catch_up_burst() {
+    var game = server::Server {};
+    assert(game.listen(0, server::Config { max_players: 3, preserve_ticks: true, .. }) == 0);
+    defer {
+        game.close();
+    }
+    var remote = udp::Socket {};
+    let loopback = udp::loopback(0);
+    assert(udp::open(remote, loopback) == 0);
+    defer {
+        udp::close(remote);
+    }
+    let now = server::now_us();
+    game.timer.origin_us = now - 1000000;
+    game.service_us = now + 60000000;
+    game.count = 3;
+    for &p, i in game.peers {
+        p.player = 256 + i as u32;
+        p.token[0] = (1 + i) as u8;
+        p.address = udp::loopback(remote.port);
+    }
+    let target = udp::loopback(game.port());
+    var packet: u8[wire::MTU] = [0; wire::MTU];
+    for turn in 2 {
+        for &peer in game.peers {
+            let h = channel::packet(peer, wire::UPDATE, turn as u32);
+            let n = wire::encode(packet[..], h, "input");
+            assert(n > 0 && udp::send(remote, target, packet[..n]) == n);
+        }
+    }
+    for turn in 2 {
+        match game.poll() {
+            Tick t => {
+                assert(t.number == turn + 1);
+            },
+            _ => {
+                abort("input stream starved the simulation");
+            },
+        }
+        for i in 3 {
+            match game.poll() {
+                Update u => {
+                    assert(u.player == 256 + i && u.sequence == turn && u.data == "input");
+                },
+                _ => {
+                    abort("catch-up step starved a queued input");
+                },
+            }
+        }
+    }
+    for tick in 3..6 {
+        match game.poll() {
+            Tick t => {
+                assert(t.number == tick);
+            },
+            _ => {
+                abort("waited for unavailable input");
+            },
+        }
+    }
+}
+
 fn main() {
     lifecycle();
     admission();
-    fairness();
+    fairness(false);
+    fairness(true);
+    catch_up_burst();
     print("server tests passed");
 }

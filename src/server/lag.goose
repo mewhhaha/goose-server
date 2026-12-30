@@ -6,7 +6,7 @@ import math;
 import server.fps;
 import server.history;
 
-const SLOTS: i64 = 32;
+const SLOTS: i64 = 64;
 
 struct Target {
     life: u32 = 0,
@@ -36,12 +36,17 @@ fn trace(
     let past = history::lookup(h, tick);
     if !past || past.state.targets[shooter].life != life { return -1; }
     var boxes: fps::Box[SLOTS] = default<fps::Box[SLOTS]>();
+    var end: i64 = 0;
     for i in SLOTS {
-        let target = past.state.targets[i];
+        let target .= past.state.targets[i];
         if i == shooter || target.life == 0 || target.life != current.targets[i].life { continue; }
         boxes[i] = fps::hitbox(target.feet);
+        end = i + 1;
     }
-    return fps::trace(origin, aim, walls, boxes[..], max_mm);
+    // Keep the original indices for deterministic ties, but avoid tracing
+    // unused trailing hitboxes in rooms below capacity.
+    if end == 0 { return -1; }
+    return fps::trace(origin, aim, walls, boxes[..end], max_mm);
 }
 
 // Interpolate render positions only. Round to the nearest millimetre,

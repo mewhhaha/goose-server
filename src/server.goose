@@ -28,6 +28,9 @@ struct Config {
     // Surface verified requests even at capacity so a game can explicitly
     // replace an interrupted connection after checking a resume ticket.
     allow_replacement: bool = false,
+    // Keep every fixed step after a stall. This overrides max_catch_up.
+    // Each poll still returns at most one tick and yields to socket I/O.
+    preserve_ticks: bool = false,
 }
 
 enum Event {
@@ -64,6 +67,7 @@ root struct Server {
     cursor: i64 = 0,
     drain: u32 = 0,
     after_tick: bool = false,
+    catch_up_reads: i64 = 0,
     peers: channel::Peer[>..] = [],
 }
 
@@ -99,11 +103,12 @@ fn listen(s: Server&, address: udp::Address, config: Config = Config {}) -> i64 
     s.count = 0;
     s.drain = 0;
     s.after_tick = false;
+    s.catch_up_reads = 0;
     s.cursor = 0;
     s.peers.clear();
     for _i in config.max_players { s.peers.push(channel::Peer {}); }
     let now = now_us();
-    s.timer = timing::ticker(config.tick_hz, config.max_catch_up, now);
+    s.timer = timing::ticker(config.tick_hz, config.max_catch_up, now, config.preserve_ticks);
     s.service_us = now + SERVICE_US;
     s.running = true;
     s.accepting = true;
@@ -180,6 +185,79 @@ fn update(s: Server&, player: u32, data: const u8[:]) -> bool {
         s.timer.tick as! u32,
         data
     );
+}
+
+// The caller owns each payload through the end of snapshots(). The
+// sent flag reports local submission, never delivery or acknowledgement.
+struct Snapshot {
+    player: u32 = 0,
+    data: const u8[:],
+    sent: bool = false,
+}
+
+const SEND_BATCH: i64 = 64;
+const SEND_ROW: i64 = 32 + wire::MTU;
+
+// Submit independent packets in bounded batches without queuing a tick.
+// Recheck the full generation for each handle at the time of send.
+fn snapshots(s: Server&, frames: Snapshot[:]) -> i64 {
+    const assert SEND_ROW == 1232 && SEND_BATCH == 64, "match host sendmmsg layout";
+    var raw: u8[28] = [0; 28];
+    var rows: u8[SEND_ROW * SEND_BATCH] = [0; SEND_ROW * SEND_BATCH];
+    var indices: i64[SEND_BATCH] = [0; SEND_BATCH];
+    let now = now_us();
+    var sent: i64 = 0;
+    var start: i64 = 0;
+    while start < frames.len {
+        var count: i64 = 0;
+        let end = min(start + SEND_BATCH, frames.len);
+        for &frame, i in frames[start..end] {
+            frame.sent = false;
+            if !active(s, frame.player) { continue; }
+            let p .= s.peers[slot(frame.player)];
+            var h = wire::Header {};
+            if !channel::begin_update(
+                s.io,
+                p,
+                s.config.policy,
+                now,
+                s.timer.tick as! u32,
+                frame.data.len,
+                h
+            ) { continue; }
+            let row = rows[count * SEND_ROW..(count + 1) * SEND_ROW];
+            let n = wire::encode(row[32..], h, frame.data);
+            if n == 0 { continue; }
+            let _ = udp::encode(p.address, s.io.socket.v4, raw);
+            row[..28].copy_from(raw[..]);
+            wire::put32(row, 28, n as u32);
+            indices[count] = start + i;
+            count++;
+        }
+        if count > 0 {
+            // Linux reports only a successful prefix. On a partial write or
+            // unavailable syscall, try each remaining datagram exactly once.
+            let done = udp::server_send_batch(rows[..count * SEND_ROW], s.io.socket.fd);
+            for i in count {
+                let frame .= frames[indices[i]];
+                let n = frame.data.len + wire::HEADER;
+                if i >= done {
+                    let p .= s.peers[slot(frame.player)];
+                    let at = i * SEND_ROW + 32;
+                    if udp::send(s.io.socket, p.address, rows[at..at + n]) != n {
+                        s.io.stats.send_errors++;
+                        continue;
+                    }
+                }
+                s.io.stats.packets_out++;
+                s.io.stats.bytes_out += n;
+                frame.sent = true;
+                sent++;
+            }
+        }
+        start = end;
+    }
+    return sent;
 }
 
 // Send one current snapshot to everyone and return the number sent. No
@@ -418,6 +496,17 @@ fn maintain(s: Server&, now: i64) -> Event {
     return Event.Idle;
 }
 
+fn dispatch_tick(s: Server&) -> Event {
+    s.after_tick = true;
+    // At 64 players and 60 Hz a delayed step may have 64 queued inputs.
+    // Give that burst a bounded receive pass before the next preserved
+    // step. Each poll still returns only one event and never waits for more.
+    s.catch_up_reads = if s.timer.preserve_ticks && s.timer.behind > 0 {
+        min(s.count, RECEIVE_BATCH)
+    } else { 0 };
+    return Event.Tick { s.timer.tick };
+}
+
 // Nonblocking. Work is bounded even when the receive queue never empties.
 // Call frequently if driving poll() yourself. next() sleeps between events.
 fn poll(s: Server&) -> Event {
@@ -430,15 +519,19 @@ fn poll(s: Server&) -> Event {
     }
     // Alternate simulation and I/O during overload. Even if every game
     // step overruns the next deadline, peers still get a receive turn.
-    if !s.after_tick && timing::due(s.timer, now) {
-        s.after_tick = true;
-        return Event.Tick { s.timer.tick };
+    if !s.after_tick && s.catch_up_reads == 0 && timing::due(s.timer, now) {
+        return dispatch_tick(s);
     }
     s.after_tick = false;
-    if s.drain != 0 { return message(s, s.drain); }
+    if s.drain != 0 {
+        if s.catch_up_reads > 0 { s.catch_up_reads--; }
+        return message(s, s.drain);
+    }
     var from = udp::Address {};
     var h = wire::Header {};
-    for _i in RECEIVE_BATCH {
+    let limit = if s.catch_up_reads > 0 { s.catch_up_reads } else { RECEIVE_BATCH };
+    for _i in limit {
+        if s.catch_up_reads > 0 { s.catch_up_reads--; }
         let n = channel::read(s.io, from, h);
         if n == -11 { break; }
         if n == 0 || n == -4 { continue; }
@@ -472,10 +565,8 @@ fn poll(s: Server&) -> Event {
             },
         }
     }
-    if timing::due(s.timer, now) {
-        s.after_tick = true;
-        return Event.Tick { s.timer.tick };
-    }
+    s.catch_up_reads = 0;
+    if timing::due(s.timer, now) { return dispatch_tick(s); }
     return Event.Idle;
 }
 

@@ -59,6 +59,69 @@ The [soak test](../tests/soak.py) runs a real 32-player tag arena on loopback. S
 
 The test checks for reused handles, early disconnects, lost sessions, a changing descriptor count, and failure to score. It records server resident memory and open descriptors after each wave. Look for an upward trend over a longer run. Memory samples cannot prove the absence of leaks. The default three waves take about 36 seconds. Each wave needs at least 12 seconds to exceed the arena's ten-second idle deadline.
 
+## 64-player FPS
+
+Run the [full-room benchmark](fps.md#check-a-full-room) with a 60 Hz simulation, private snapshots, recording and replay checks. The main workload sends 60 private snapshots per player per second, or 3,840 separate game updates per second at capacity. The comparison with a lower snapshot rate still simulates at 60 Hz. The server compiles through goose-to-wasm and wtime. Each of the 64 headless clients runs the compiled game in a separate process.
+
+```sh
+./games.sh fps --players 64 --snapshot-hz 60 --seconds 120 --isolate --no-recovery --summary
+./games.sh fps --players 64 --snapshot-hz 60 --seconds 900 --isolate --no-recovery --require-realtime --summary
+./games.sh fps --players 64 --snapshot-hz 60 --seconds 120 --isolate --no-recovery --summary --secure --gateways 2
+./games.sh fps --players 64 --snapshot-hz 20 --seconds 120 --isolate --no-recovery --summary --secure --gateways 2
+./games.sh fps --players 64 --snapshot-hz 60 --seconds 12 --isolate --no-recovery --summary --stall-ms 180
+```
+
+A forced pause tests catch-up. Only the server process stops while the clients keep running. Test a host's normal capacity separately with `--require-realtime`. This checks occupancy, average tick rate, pending work, recent p99 step time, the fraction of all steps over budget and server snapshot drops after printing the report. Add `--max-late-percent 1` to fail a run if more than 1% of ticks finish late, or choose your own threshold from 0 to 100.
+
+The [benchmark data](fps64.json) includes the commands, build hashes, CPU use, transport counters and replay checksums. The Linux x86-64 VM exposed five logical CPUs with a four-CPU quota. One ran the game server. The remaining CPUs ran all clients and, in the encrypted run, both sides of the tunnels. The scripted clients strafe, jump, aim at interpolated opponents, predict movement and reconcile server replies. Each match records the full authoritative journal. No snapshots are shared between viewers.
+
+| 64-player match | Duration | Steps | Clock skips | Late completions | Work p99 | Completion p99 | Feedback p95, median / worst player |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct UDP | 120 s | 7,209 | 0 | 135 (1.87%) | 8.41 ms | 45.47 ms | 43.8 / 50.5 ms |
+| Direct UDP | 900 s | 54,014 | 0 | 1,028 (1.90%) | 8.63 ms | 40.40 ms | 47.1 / 48.8 ms |
+| Direct UDP, zero input buffer | 60 s | 3,606 | 0 | 66 (1.83%) | 8.19 ms | 47.08 ms | 19.0 / 20.5 ms |
+| Simulated 80 ms RTT and loss | 60 s | 3,594 | 0 | 74 (2.06%) | 6.30 ms | 53.69 ms | 131.3 / 136.7 ms |
+| Direct UDP, 180 ms pause | 12 s | 725 | 0 | 41 (5.66%) | 8.78 ms | 96.61 ms | 48.6 / 52.3 ms |
+| Direct UDP, 500 ms pause | 14 s | 845 | 0 | 46 (5.44%) | 6.84 ms | 388.54 ms | 57.0 / 90.3 ms |
+| QUIC, initial load generator | 120 s | 7,214 | 0 | 101 (1.40%) | 7.73 ms | 33.55 ms | 121.8 / 521.5 ms |
+| QUIC, 20 snapshots/s | 120 s | 7,214 | 0 | 95 (1.32%) | 4.57 ms | 27.60 ms | 95.8 / 110.5 ms |
+| QUIC, 60 snapshots/s | 120 s | 7,216 | 0 | 134 (1.86%) | 5.70 ms | 43.70 ms | 77.5 / 104.4 ms |
+| QUIC, 60 snapshots/s | 300 s | 18,020 | 0 | 291 (1.61%) | 6.83 ms | 43.65 ms | 98.0 / 126.7 ms |
+
+**Clock skips and late completions measure different things.** Every match in the table averaged 60.00 Hz. The step budget is 16.67 ms. Work starts when the game receives a tick and ends after the snapshots are submitted. Completion also includes the delay before that work began. A late step crossed the next tick boundary. A skipped step would leave a hole in the simulation. Percentiles use up to the last 8,192 samples per process. Counts and maxima cover each whole match.
+
+**Sustained play.** The 15-minute run had all 64 players present for 53,990 steps. The server accepted 3,419,781 input packets, submitted all 3,456,016 intended snapshots and verified a 53,256,504-byte recording. Clients installed 3,455,995 snapshots, with at least 53,999 per player. There were no reconnects or prediction resets.
+
+Of the 54,014 steps, 122 took longer than 16.67 ms once started. The longest took 111.88 ms, and the largest delay from scheduled start to completion was 131.08 ms. Peak backlog reached six additional ticks and returned to zero by shutdown. The 8,192-sample window for the step percentiles covers the final 137 seconds. Linux reported 21.72% CPU steal on the server's assigned CPU. The server used 219.95 CPU seconds. All 30 samples of resident memory and open descriptors showed 55.1 MiB and six descriptors, including the preallocated recording buffer.
+
+**Shorter runs.** In the two-minute UDP run all 64 players were present for 7,191 steps. The server used 26.48 CPU seconds, including startup, and peaked at 19.8 MiB with recording enabled. Linux reported 17.98% steal time on its assigned CPU. Fifteen steps took longer than 16.67 ms once started. The worst took 99.15 ms. The server caught up and had zero pending ticks at shutdown.
+
+The server submitted all 460,803 intended updates to the socket, averaging 18.7 kB/s per player with game headers and control traffic. Clients installed 460,794 snapshots, with at least 7,199 per player. Each client sent at least 59.07 inputs/s and the server accepted 59.25 per player per second on average. A client reschedules a missed input deadline to avoid flooding the server with old moves.
+
+Feedback measures the wait for a snapshot retiring the input, including superseded moves. Changing `--buffer-ticks` from two to zero lowered the median player's p95 confirmation time from 43.8 ms to 19.0 ms. The zero-buffer trial retired 6,376 excess moves in a minute, compared with eight in two minutes with the default. Test reconciliation under representative jitter before choosing. The simulated links added 40 ms per leg with ±5 ms jitter to every player. The relay dropped 9,257 of 455,703 eligible packets at a configured loss rate of 2%.
+
+**Encrypted load.** The initial encrypted run confined client tunnels and bots to two CPUs. It had one gateway drop and large differences in confirmation time between tunnel groups. The current driver lets the bots run on all four non-server CPUs. In the two-minute comparison the gateways recorded zero drops at both snapshot rates.
+
+- At the default 20 snapshots/s the server submitted all 153,556 intended updates. Client tunnel adapters counted 13 drops. Each player installed at least 2,396 snapshots.
+- At 60 snapshots/s the server submitted all 460,797 intended updates. Client tunnel adapters counted 58 drops. Each player installed at least 7,197 snapshots.
+
+The five-minute encrypted run at 60 snapshots/s had a full room for 17,986 ticks. The server submitted all 1,152,043 updates. The gateways recorded zero drops and client tunnel adapters counted 109 drops. Each player installed at least 17,995 snapshots. The server used 60.77 CPU seconds and peaked at 21.3 MiB. There were 43 steps over the work budget, no prediction resets and zero pending ticks at shutdown.
+
+The loopback workload includes encryption and decryption on both sides, plus all 64 game clients. Measure the gateway with independent client hosts before sizing an Internet deployment.
+
+The table includes only verified matches. Two more QUIC tests illustrate why clock continuity alone is insufficient. Both used an experimental layout with a client tunnel group on each gateway CPU and failed validation. The [data file](fps64.json) includes the available diagnostics under `stress_failures`.
+
+- In a two-minute trial a client reset its prediction history and measured a confirmation delay of up to 4.28 seconds.
+- In a 28-second stress test Linux reported 42.75% CPU steal on the server's assigned CPU. Peak backlog reached 67 ticks. The simulation caught up with zero clock skips, but the game server dropped 1,683 updates and the clients recorded 30 prediction resets.
+
+**Recovery.** The clock advances one fixed step at a time even after a scheduler pause. When the game falls behind, the next call returns the next chronological tick after a bounded input pass. In a separate controlled 16-player comparison, a 180 ms pause caused the [previous version](https://github.com/mewhhaha/goose-server/tree/5a53ecf0ae02a5c526f2694c581e42f9a3a31b1f) to skip six ticks. The updated clock skipped zero.
+
+At 64 players, the 180 ms pause built a backlog of ten extra ticks. Every intended snapshot was submitted. The longer pause built a backlog of 29. The server still processed every step and cleared its backlog, but its outbound byte limit rejected 255 of 53,759 attempted updates. The worst completion took 507.82 ms. A client will see a hitch during a pause like this.
+
+Separate 64-player trials exercised a five-second outage for one player, baseline loss and reconnects. The affected player resumed the same seat while the other 63 kept playing. Both private views and the optional shared world passed replay verification.
+
+To isolate the cost of visibility, build and run `./build.sh bench/visibility.goose && ./build/visibility`. This compares the same seven-point visibility policy with and without precomputed masks, including preparation cost. In three runs on this VM, all 725,760 viewer-target checks per run agreed. The direct calculation took 0.82–1.68 ms per frame at the median. Preparing and using masks took 0.20–0.30 ms, a 4.1–5.7× speedup for this part of the workload.
+
 ## Gameplay workloads
 
 Measure simulation work with scripted clients in separate OS processes, including client prediction, input buffering, movement, collision handling, attacks, replication and recording. `games.sh` builds the [RTS](rts.md) and [FPS](fps.md) binaries. Its standard output is one JSON object per match. Use `--summary` for a short report with the tick budget, deadline misses, gameplay counters and replay result. A nonzero status indicates a failed invariant or process. Running the following commands separately avoids competition between matches.
@@ -69,7 +132,7 @@ Measure simulation work with scripted clients in separate OS processes, includin
 ./games.sh fps --players 4 --seconds 30 --secure --impaired
 ```
 
-- `--isolate` uses Linux CPU affinity. It reserves one allowed logical CPU for the server relative to the bots, any active relay and optional tunnels. Other workloads on the host may still interfere.
+- `--isolate` uses Linux CPU affinity. It reserves one allowed logical CPU for the server relative to the bots, any active relay and optional tunnels. For more than 16 encrypted players it also [spreads gateway and client work](secure.md#distribute-gateway-work) when enough CPUs are available. Other workloads on the host may still interfere.
 - `--impaired` places a UDP relay in front of one client. Both directions receive 15 ms of added delay. It loses an ACK and the original disconnect. In RTS it drops a checkpoint fragment, one batch and one order. In FPS it drops two inputs per 23 and one snapshot per 13, adds jitter, delays selected packets by 85 ms and duplicates some snapshots. These deterministic stress cases cover selected packet faults. Test real Internet paths separately.
 - Use `--snapshot-hz 20` through `--snapshot-hz 60` to vary the FPS broadcast rate at a fixed 60 Hz simulation. FPS filters each player's view against cover by default. `--shared-world` is an explicit opt-in to publish all actors and share packet encodes.
 - Use `--buffer-ticks 0` through `--buffer-ticks 7` to tune the [FPS input queue](fps.md#keep-input-latency-from-building-up). The default is two. Compare confirmation percentiles and prediction corrections on the same connection.
@@ -108,14 +171,21 @@ The relay runs on the client-side UDP leg, so an encrypted run still uses local 
 | --- | --- |
 | `p50_step_us`, `p95_step_us`, `p99_step_us` | Wall time in the simulation's tick handler, including replay append and any snapshot sends. The nearest-rank window holds the latest 8,192 samples. It excludes time between events. |
 | `over_budget`, `max_step_us` | All steps longer than one tick and the all-time maximum. Budgets are 50 ms at 20 Hz and about 16.67 ms at 60 Hz. |
-| `late_us`, `skipped` | Worst scheduler lateness after catch-up and omitted clock ticks. A fast simulation can still fall behind during CPU contention. The example worlds count actual steps separately to preserve deterministic replay. |
+| `late_us`, `skipped` | Worst delay from a scheduled start to tick dispatch, and omitted clock ticks. A fast simulation can still fall behind during CPU contention. The example worlds count actual steps separately to preserve deterministic replay. |
+| `first_tick`, `last_tick`, `elapsed_us` | FPS clock numbers and wall time between their starts. Measured Hz is `(turns - 1) × 1,000,000 / elapsed_us` for a continuous match. |
+| `p99_completion_us`, `max_completion_us`, `deadline_misses` | FPS wall time from the scheduled start through the end of the simulation and snapshot sends. A miss means the next step was already due at completion. |
+| `active_peak_backlog`, `active_catch_up_steps`, `pending_ticks` | FPS peak extra steps due at dispatch, number of gameplay steps with this backlog and outstanding clock debt at shutdown. |
+| `player_ticks`, `full_room_ticks`, `peak_players` | FPS sum of active players across all steps, steps with every seat active and peak concurrent players. |
+| `snapshot_attempts`, `dropped_updates` | FPS snapshots offered to the transport and updates rejected by the server's egress policy. Count per-client `snapshots` separately to measure receipt. |
+| Client `inputs`, server `inputs`, client `snapshots` | Local input frames produced, valid input packets received, and snapshots successfully installed. The summary divides by requested seconds and reports the lowest client rates and the server average per player. Each input packet can also carry earlier moves. |
+| `gateway.dropped`, `gateway.clients.dropped` | Frames discarded at the gateway and client tunnel adapters respectively. An adapter omits zero counters. Older reports without a `clients` object lack client-side counters. Check received snapshots independently because a submission can still be lost on the path. |
 | `bytes_in`, `bytes_out` | All transport bytes, including game headers, ACKs and retransmissions. IP, UDP and encryption overhead are outside this counter. |
 | `bytes`, `raw_bytes`, `encoded` | FPS snapshot payload bytes including delta headers, uncompressed state bytes for the same sends, and packet encodes across all viewers. |
 | `buffer_ticks`, `trimmed` | FPS target backlog after consuming an input, and the number of excess movements retired across all clients. Game steps and button transitions are separate from this count. |
 | Client `orders`, `applied_orders` | In RTS, the first counts orders queued by the client. The second counts that seat's commands in the replay. Every player must have at least one applied order. Some queued orders can still be in flight or scheduled for later when the match ends. |
 | `p95_feedback_us` | Per-client delay between a local input and the first snapshot retiring it. Includes inputs retired together, even skipped holes. Pending moves at disconnect or shutdown have no sample. |
 | `rtt_us`, `jitter_us` | Final smoothed probe estimates on that transport, reset on reconnect. These are independent of gameplay confirmation time. |
-| `resources` | Process CPU seconds and peak resident KiB for the server and each gateway, sampled from Linux /proc before shutdown. These include startup. |
+| `resources` | Process CPU seconds and peak resident KiB for the server, each gateway and test tunnel process, including startup. Under `--isolate`, `server_cpu_steal_percent` is the share of the assigned CPU’s time taken by the hypervisor during play, if Linux reports it. |
 | `digest` | Canonical final world checksum. The runner verifies every intermediate turn while replaying. Each RTS client is checked at its own last turn. |
 
 To collect your own measurements, create a [metrics series](../src/server/metrics.goose) with `metrics::track(storage[..])`, record elapsed microseconds and an optional budget with `metrics::record`, then call `metrics::summary` with separate scratch space. Retrieve summaries away from the tick handler because they sort a copy of the active window. For input feedback use `metrics::feedback`, `sent` and `confirmed` on a single local monotonic clock. Keep in-flight sequence numbers within half of the 32-bit sequence space. Size the stamp ring above the worst expected round trip and monitor `evicted`. Reset the ring on a connection change.
@@ -131,6 +201,10 @@ To collect your own measurements, create a [metrics series](../src/server/metric
 | A room passes locally but slows down across regions | Test with clients in the intended regions. Collect link loss, jitter and confirmation percentiles separately for each region. |
 
 Before sizing a fleet, repeat with multiple rooms, a realistic mix of players, your production access checks and the same CPU allocation as the deployment. Validate individual slow clients as well as the room median. The workload runner puts all game clients and tunnels on one machine. In a deployment, client-side CPU and network paths will differ.
+
+### Earlier 16-seat tests
+
+The following FPS trials used the earlier 16-seat server, its original packet layout and bounded catch-up. They predate the 64-seat FPS server. The library still offers bounded catch-up as its default.
 
 ### Comparing FPS rates and gateways
 

@@ -29,19 +29,47 @@ fn encode(out: u8[:], number: u32, state: const u8[:], base_number: u32 = 0, bas
     let n = state.len;
     if n < 1 || n > MAX_SIZE { return 0; }
     let mask = (n + 7) / 8;
-    var compressed = false;
-    var length = n;
-    if n == base.len && newer(number, base_number) {
-        var changed: i64 = 0;
+    var compressed = n == base.len && newer(number, base_number) && mask < n;
+    // A caller can provide only enough room for a compressed packet.
+    // Preflight that case so failure leaves every destination byte intact.
+    if out.len < HEADER + n {
+        if !compressed || out.len < HEADER + mask { return 0; }
+        var needed = HEADER + mask;
         for value, i in state {
-            if base[i] != value { changed++; }
-        }
-        if mask + changed < n {
-            length = mask + changed;
-            compressed = true;
+            if base[i] != value {
+                needed++;
+                if needed > out.len { return 0; }
+            }
         }
     }
-    if out.len < HEADER + length { return 0; }
+    // The usual destination can always hold the raw image. Compute both
+    // FNV-1a checksums while collecting differences in a single pass.
+    var digest: u32 = 2166136261;
+    var previous: u32 = 2166136261;
+    var dest = HEADER + mask;
+    if compressed {
+        for &b in out[HEADER..dest] { b = 0; }
+        for value, i in state {
+            let old = base[i];
+            digest = (digest ^ value) * 16777619;
+            previous = (previous ^ old) * 16777619;
+            if old == value { continue; }
+            // A tie must use the raw image. Stop before emitting this byte.
+            if dest + 1 == HEADER + n {
+                compressed = false;
+                break;
+            }
+            out[HEADER + i / 8] |= (1 << (i % 8)) as u8;
+            out[dest] = value;
+            dest++;
+        }
+    }
+    if !compressed {
+        dest = HEADER + n;
+        out[HEADER..dest].copy_from(state);
+        digest = lockstep::checksum(state);
+        previous = 0;
+    }
     out[0] = 'G';
     out[1] = 'D';
     out[2] = 1;
@@ -49,21 +77,9 @@ fn encode(out: u8[:], number: u32, state: const u8[:], base_number: u32 = 0, bas
     wire::put32(out, 4, number);
     wire::put32(out, 8, if compressed { base_number } else { 0 });
     wire::put32(out, 12, n as u32);
-    wire::put32(out, 16, if compressed { lockstep::checksum(base) } else { 0 });
-    wire::put32(out, 20, lockstep::checksum(state));
-    if compressed {
-        for &b in out[HEADER..HEADER + mask] { b = 0; }
-        var dest = HEADER + mask;
-        for value, i in state {
-            if base[i] == value { continue; }
-            out[HEADER + i / 8] |= (1 << (i % 8)) as u8;
-            out[dest] = value;
-            dest++;
-        }
-    } else {
-        out[HEADER..HEADER + n].copy_from(state);
-    }
-    return HEADER + length;
+    wire::put32(out, 16, previous);
+    wire::put32(out, 20, digest);
+    return dest;
 }
 
 // Decode only into scratch storage distinct from base and packet. A zero

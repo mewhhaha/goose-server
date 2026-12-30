@@ -14,7 +14,7 @@ fn empty_segment() {
     var buf: u8[38] = [11; 38];
     let _a, small = replay::begin(buf[..37], SCHEMA, 3, 0, "Hi");
     let _b, zero = replay::begin(buf[..], SCHEMA, 3, 0, "");
-    let _c, bad = replay::begin(buf[..], SCHEMA, 17, 0, "Hi");
+    let _c, bad = replay::begin(buf[..], SCHEMA, 65, 0, "Hi");
     let _d, negative = replay::begin(buf[..], SCHEMA, 3, -1, "Hi");
     assert(
         !small &&
@@ -189,10 +189,41 @@ fn large_checkpoint() {
     assert(r.cursor == r.end && r.end.turn == 124);
 }
 
+fn wide_journal() {
+    // A shooter command has ten bytes. 64 occupied slots plus both
+    // checksums, headers and the one-byte checkpoint need 1023 bytes.
+    var buf: u8[1023] = [11; 1023];
+    var j, ok = replay::begin(buf[..], SCHEMA, 64, 0, "x");
+    assert(ok);
+    var t = lockstep::Turn { players: 64, number: 1, before: j.cursor.checksum, after: 7, .. };
+    for &order, i in t.commands {
+        order.number = 1;
+        order.sequence = i as u32;
+        order.data.append("0123456789");
+    }
+    var small, fits = replay::begin(buf[..1022], SCHEMA, 64, 0, "x");
+    assert(fits);
+    let empty = buf;
+    assert(!replay::append(small, t) && buf == empty && small.len == j.len);
+    t.commands[63].number++;
+    assert(!replay::append(j, t) && buf == empty && j.cursor == j.start);
+    t.commands[63].number--;
+    assert(replay::append(j, t) && j.len == buf.len);
+    var r, loaded = replay::open(buf[..], SCHEMA);
+    assert(loaded && r.start == j.start && r.end == j.cursor);
+    var decoded = lockstep::Turn {};
+    assert(replay::next(r, decoded) && decoded == t && r.end == r.cursor);
+    assert(replay::seek(r, r.start) && replay::next(r, decoded));
+    buf[3] = 65;
+    wire::put32(buf[..], 32, lockstep::checksum(buf[..32]));
+    refuses(buf[..]);
+}
+
 fn main() {
     empty_segment();
     roundtrip();
     corruption();
     large_checkpoint();
+    wide_journal();
     print("replay tests passed");
 }

@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 from qh3.asyncio import connect
 from qh3.quic.events import PingAcknowledged
 
+import tunnel
 from relay import (
     Budget, Link, LOOPBACK, MAX_OUTSTANDING, MAX_QUEUED, MTU, UDP_SIZE, configuration,
 )
@@ -262,6 +263,84 @@ class SecureTransport(Harness):
         for process in (first, second):
             self.assertEqual(process.wait(timeout=4), 0)
 
+    def test_grouped_clients_have_separate_sessions_and_release_both_grants(self):
+        _, game_port = self.start(*program("fixture"))
+        _, port = self.gateway(game_port)
+        paths = self.keys / "clients"
+        group = self.spawn(RUN, "clients", "--host", LOOPBACK, "--port", port,
+                           "--ca", self.keys / "ca.pem", "--token", paths / "1.token",
+                           "--token", paths / "2.token")
+        self.assertTrue(select.select([group.stdout], [], [], 12)[0], "no group ready line")
+        status, a, b = group.stdout.readline(128).split()
+        self.assertEqual(status, b"ready")
+        self.assertNotEqual(a, b)
+        p, q = self.join(int(a)), self.join(int(b))
+        self.assertNotEqual(p.player, q.player)
+        for i in range(4):
+            p.send(UPDATE, i, b"one")
+            q.send(UPDATE, i, b"two")
+            self.assertEqual(p.read().body, b"one")
+            self.assertEqual(q.read().body, b"two")
+        self.finish(group)
+        for i in (1, 2):
+            self.client(port, i)
+
+    def test_gateway_batches_ipv6_datagrams(self):
+        if not socket.has_ipv6:
+            self.skipTest("IPv6 unavailable")
+        try:
+            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+                probe.bind(("::1", 0))
+        except OSError:
+            self.skipTest("IPv6 loopback unavailable")
+        _, game_port = self.start(*program("fixture"))
+        _, port = self.start(RUN, "gateway", "--listen", "::1", "--port", 0,
+                             "--game-port", game_port, "--clients", self.keys / "clients",
+                             "--cert", self.keys / "server.pem", "--key", self.keys / "server.key")
+        _, local = self.start(RUN, "client", "--host", "::1", "--port", port, "--local-port", 0,
+                              "--ca", self.keys / "ca.pem",
+                              "--token", self.keys / "clients" / "1.token")
+        peer = self.join(local)
+        body = secrets.token_bytes(MTU - 32)
+        peer.send(UPDATE, 1, body)
+        self.assertEqual(peer.read().body, body)
+
+    def test_grouped_clients_reject_partial_admission_and_duplicate_tokens(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink:
+            sink.bind((LOOPBACK, 0))
+            _, port = self.gateway(sink.getsockname()[1])
+            base = ("clients", "--host", LOOPBACK, "--port", str(port),
+                    "--ca", self.keys / "ca.pem")
+            token = ("--token", self.keys / "clients" / "1.token")
+            self.rejected(*base, *token, *token)
+            self.rejected(*base, *(token * (tunnel.MAX_GROUP + 1)))
+            self.rejected(*base, *token, "--token", self.other / "clients" / "2.token")
+            self.assertFalse(select.select([sink], [], [], 0.05)[0])
+            self.client(port)
+
+    def test_group_ports_are_in_token_order(self):
+        async def run():
+            arrived = asyncio.Event()
+            announced = asyncio.Event()
+
+            async def simulated(args, token, ready):
+                if token == 1:
+                    await arrived.wait()
+                    ready(9001)
+                    announced.set()
+                else:
+                    ready(9002)
+                    arrived.set()
+                    await announced.wait()
+
+            with (patch("tunnel.read_token", side_effect=[1, 2]),
+                  patch("tunnel.client", side_effect=simulated),
+                  patch("builtins.print") as ready):
+                await asyncio.wait_for(tunnel.clients(Mock(token=["first", "second"])), 1)
+                ready.assert_called_once_with("ready", 9001, 9002, flush=True)
+
+        asyncio.run(run())
+
     def test_reject_untrusted_ca_name_credential_and_duplicate(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink:
             sink.bind((LOOPBACK, 0))
@@ -459,6 +538,113 @@ class SecureTransport(Harness):
                     link.quic_event_received(PingAcknowledged(link.submitted))
                     self.assertEqual(link.probes, 0)
                     self.assertTrue(link.forward(b"credit returned"))
+            finally:
+                link.release()
+
+        asyncio.run(exercise())
+
+    def test_receive_bursts_preserve_controls_and_credit(self):
+        async def exercise():
+            core = Mock(active_path=(0, None, None, 0, 0, UDP_SIZE),
+                        congestion_window=16384, bytes_in_flight=0, state="connected")
+            quic = Mock(_core=core, _close_event=None)
+            link = Link(quic)
+            link.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            link.receiver = Mock()
+            local = (LOOPBACK, 3333)
+            identity = secrets.token_bytes(16)
+            updates = [Frame(UPDATE, 1, identity, i).encode() for i in range(10)]
+            link.identity = updates[0][4:24]
+            link.peer = local
+            batch, flushed = [], []
+
+            def transmit():
+                sent = core.active_path[3] + sum(map(len, batch))
+                core.active_path = (0, None, None, sent, 0, UDP_SIZE)
+                flushed.append(batch.copy())
+                batch.clear()
+
+            try:
+                quic.send_datagram_frame.side_effect = batch.append
+                with patch.object(link, "transmit", transmit):
+                    bye = Frame(BYE, 1, identity, QUIT).encode()
+                    link.receiver.recv.return_value = [(d, local) for d in [*updates, bye]]
+                    link.from_game()
+                    self.assertEqual(flushed, [updates[:4], updates[4:8], updates[8:], [bye]])
+                    self.assertIsNone(link.peer)
+                    self.assertEqual(link.submitted, 11)
+                    self.assertEqual(link.stats["sent"], 11)
+                    self.assertEqual(link.stats["batched"], 7)
+                    self.assertEqual([x.args[0] for x in quic.send_ping.call_args_list], [4, 8])
+                    link.submitted = MAX_OUTSTANDING - 1
+                    link.receiver.recv.return_value = [(d, local) for d in updates]
+                    link.from_game()
+                    self.assertEqual(link.submitted, MAX_OUTSTANDING)
+                    self.assertEqual(link.stats["dropped"], 9)
+                    self.assertEqual(flushed[-2:], [[updates[0]], []])
+            finally:
+                link.release()
+
+        asyncio.run(exercise())
+
+    def test_burst_reserves_credit_for_every_frame(self):
+        async def exercise():
+            core = Mock(active_path=(0, None, None, 0, 0, UDP_SIZE),
+                        congestion_window=2 * UDP_SIZE, bytes_in_flight=0, state="connected")
+            quic = Mock(_core=core, _close_event=None)
+            link = Link(quic)
+            link._transport = Mock()
+            buffered = link._transport.get_write_buffer_size
+            packets = [b"a", b"b", b"c", b"d"]
+            try:
+                # The native sender accepts data but never advances its
+                # bytes-sent counter. Account for all stalled frames.
+                with patch.object(link, "transmit"):
+                    buffered.return_value = 0
+                    self.assertEqual(link.forward(*packets), 2)
+                    buffered.return_value = (MAX_QUEUED - 2) * UDP_SIZE + 1
+                    self.assertEqual(link.forward(*packets), 1)
+                    buffered.return_value = MAX_QUEUED * UDP_SIZE
+                    self.assertEqual(link.forward(*packets), 0)
+                    buffered.return_value = 0
+                    core.congestion_window = 4 * UDP_SIZE
+                    self.assertEqual(link.forward(*packets), 1)  # marker four
+                    self.assertEqual(link.forward(*packets), 4)
+                    self.assertEqual(link.forward(*packets), 0)
+                    self.assertEqual(list(link.stalls), list(range(1, MAX_QUEUED + 1)))
+                    self.assertEqual(quic.send_datagram_frame.call_count, MAX_QUEUED)
+            finally:
+                link.release()
+
+        asyncio.run(exercise())
+
+    def test_receive_burst_preserves_peer_pinning_and_bounds(self):
+        async def exercise():
+            core = Mock(state="connected")
+            link = Link(Mock(_core=core, _close_event=None))
+            link.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            link.receiver = Mock()
+            local, other = (LOOPBACK, 3333), (LOOPBACK, 4444)
+            identity = secrets.token_bytes(16)
+            update = Frame(UPDATE, 1, identity, 1).encode()
+            bye = Frame(BYE, 1, identity, QUIT).encode()
+            hello = Frame(HELLO, sequence=2).encode()
+            link.identity, link.peer = update[4:24], local
+            try:
+                link.receiver.recv.return_value = [
+                    (update, local), (b"x" * (MTU + 1), local), (update, other),
+                    (bye, local), (hello, other), (update, local),
+                ]
+                with patch.object(link, "forward", return_value=True) as send:
+                    link.from_game()
+                    self.assertEqual([x.args[0] for x in send.call_args_list], [update, bye, hello])
+                    self.assertEqual(link.peer, other)
+                    self.assertEqual(link.stats["sent"], 3)
+                    self.assertEqual(link.stats["dropped"], 3)
+                with patch.object(link, "forward", side_effect=ValueError), patch.object(link, "transmit"):
+                    link.receiver.recv.return_value = [(update, other)] * 4
+                    link.from_game()
+                    self.assertIsNone(link.sock)
             finally:
                 link.release()
 

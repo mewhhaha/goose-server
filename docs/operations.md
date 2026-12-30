@@ -70,8 +70,10 @@ docker exec range /match -- join 7777 5
 | Admission | A pool of 256 challenges expires after 3 seconds. A global token bucket allows a burst of `max(16, 2 × rate)`. An attempted connection normally costs two packets. Exhaustion drops excess traffic. |
 | Input | A poll reads at most 64 datagrams. UPDATE and MESSAGE share a per-peer token bucket. The burst is `max(16, rate / 4) + 4`, with four credits reserved for reliable actions. Matching ACKs and probe replies remain usable at the limit. Incoming PING has a separate 32/s budget and burst of eight. |
 | Output | Each peer has a byte bucket with a burst of `max(2400, rate / 8)`. It includes the 32-byte game header and excludes UDP, IP, tunnel, and control overhead. Under pressure, new snapshots are discarded before queued reliable work. |
-| Clock | Socket polling uses microsecond deadlines. Maintenance runs roughly every 10 ms while the application keeps polling. A slow step can delay both networking and simulation. The scheduler skips old steps after a stall. |
+| Clock | Socket polling uses microsecond deadlines. Server maintenance runs roughly every 10 ms while the application keeps polling. The default scheduler caps catch-up after a stall. The FPS server enables `preserve_ticks` and runs overdue steps in order. Watch backlog and completion time when sizing a room. |
 | Socket | The server asks for 1 MiB receive and send buffers. Linux can clamp these to local maxima. Check OS receive drops as well as application counters. |
+
+The [FPS batch API](api.md#choose-a-delivery-mode) uses nonblocking Linux `sendmmsg` on x86-64 and ARM64. Include it in a custom syscall allowlist. If the syscall returns an error, the server falls back to individual sends. A sandbox that terminates the process on a denied call must explicitly allow this syscall.
 
 These bounds help a healthy process handle bursts. Use upstream filtering and per-source controls for volumetric traffic. The library has fixed bandwidth limits and no automatic path congestion controller. Adapt application send rates to measured conditions. Account for tunnel overhead when choosing a payload size.
 
@@ -83,6 +85,7 @@ Sample `game.stats()` and `game.timer` periodically. Use deltas for cumulative c
 - Investigate `malformed`, `ignored`, `limited`, and `refused`. A stale update is ignored, so some ignored traffic is normal on a reordered path.
 - Track `dropped_updates`, `receive_errors`, `send_errors`, `retries`, `timeouts`, and per-player `pending`. Linux can report an earlier UDP delivery failure during a receive. The library counts transient delivery errors and keeps servicing the match. An invalid descriptor still raises an `Error` event. Lower snapshot volume if reliable actions are backing up.
 - Compare `late_us`, `max_late_us`, and changes in `skipped` against your step budget. One 60 Hz step is 16.67 ms. Monitor slow handlers, CPU contention, and socket queueing separately.
+- For a clock with `preserve_ticks`, sample `game.timer.behind` at each tick. A brief spike followed by zero means the game caught up. A rising backlog means players are waiting longer, even while `skipped` stays at zero. Track the number of late completions and the slowest players' input confirmation times. Stop assigning new rooms to a host that cannot keep up. For the [64-player workload](performance.md#64-player-fps), set a deadline target with `--max-late-percent` and test the gateway separately with remote clients.
 
 Before launch, test with representative gameplay, real client networks, your gateway, and expected concurrent matches. Run a drain and restart drill. The bundled tests exercise local networking and controlled impairments. They cannot establish Internet latency or production capacity for a particular game.
 

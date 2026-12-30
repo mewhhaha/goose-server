@@ -41,7 +41,7 @@ fn begin(
     checkpoint: const u8[:]
 ) -> Journal, bool {
     if players < 1 ||
-        players > lockstep::MAX_PLAYERS ||
+        players > lockstep::MAX_TURN_PLAYERS ||
         completed_turn < 0 ||
         checkpoint.len == 0 ||
         checkpoint.len > MAX_CHECKPOINT ||
@@ -66,11 +66,12 @@ fn begin(
 // A failed append leaves even the previous header intact. The game can
 // save the segment and try the same turn after rotating to a new checkpoint.
 fn append(j: Journal&, t: const lockstep::Turn&) -> bool {
-    if j.len < HEADER || !lockstep::expected(j.cursor, t) { return false; }
-    let n = lockstep::encoded_size(t);
-    if n + 2 > min(MAX_BYTES, j.storage.len) - j.len { return false; }
+    let limit = min(MAX_BYTES, j.storage.len);
+    if j.len < HEADER || j.len > limit - 2 || !lockstep::follows(j.cursor, t) { return false; }
     let at = j.len;
-    if lockstep::encode(j.storage[at + 2..], t) != n { return false; }
+    // Encode checks every command and the destination size before writing.
+    let n = lockstep::encode(j.storage[at + 2..limit], t);
+    if n == 0 { return false; }
     j.storage[at] = n as! u8;
     j.storage[at + 1] = (n >> 8) as u8;
     j.len += 2 + n;
@@ -99,7 +100,7 @@ fn next(r: Reader&, out: lockstep::Turn&) -> bool {
     let at = r.at + 2;
     if size > r.records.len - at { return false; }
     var t = lockstep::Turn {};
-    if !lockstep::decode(r.records[at..at + size], t) || !lockstep::expected(r.cursor, t) {
+    if !lockstep::decode(r.records[at..at + size], t) || !lockstep::follows(r.cursor, t) {
         return false;
     }
     r.at = at + size;
@@ -127,7 +128,7 @@ fn open(data: const u8[:], game: u32) -> Reader, bool {
     let size: i64 = binary::u32le(data, 16);
     let count: i64 = binary::u32le(data, 24);
     if players < 1 ||
-        players > lockstep::MAX_PLAYERS ||
+        players > lockstep::MAX_TURN_PLAYERS ||
         completed < 0 ||
         size == 0 ||
         size > MAX_CHECKPOINT ||

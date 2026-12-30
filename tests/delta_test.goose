@@ -1,6 +1,57 @@
 import server.delta;
 import server.transfer;
 
+// Build the expected v1 bytes independently, including raw fallback on an
+// exact size tie. Test every change count on a full 64-seat FPS image.
+fn densities(n: i64) {
+    var base: u8[984] = [0; 984];
+    for &b, i in base { b = (i * 13 + 19) as! u8; }
+    var state = base;
+    var entries: delta::Entry[1] = [delta::Entry {}; 1];
+    var storage: u8[984] = [0; 984];
+    var c = delta::cache(entries[..], storage[..]);
+    assert(delta::remember(c, 9, base[..n]));
+    let mask = (n + 7) / 8;
+    for changed in n + 1 {
+        let compressed = mask + changed < n;
+        var expected: u8[1008] = [99; 1008];
+        expected[0] = 'G';
+        expected[1] = 'D';
+        expected[2] = 1;
+        expected[3] = if compressed { 1 } else { 0 };
+        wire::put32(expected[..], 4, 10);
+        wire::put32(expected[..], 8, if compressed { 9 } else { 0 });
+        wire::put32(expected[..], 12, n as u32);
+        wire::put32(expected[..], 16, if compressed { lockstep::checksum(base[..n]) } else { 0 });
+        wire::put32(expected[..], 20, lockstep::checksum(state[..n]));
+        var size = 24 + n;
+        if compressed {
+            size = 24 + mask;
+            for &b in expected[24..size] { b = 0; }
+            for i in n {
+                if state[i] == base[i] { continue; }
+                expected[24 + i / 8] |= (1 << (i % 8)) as u8;
+                expected[size] = state[i];
+                size++;
+            }
+            assert(size == 24 + mask + changed);
+        } else {
+            expected[24..size].copy_from(state[..n]);
+        }
+        var packet: u8[1008] = [99; 1008];
+        assert(delta::pack(c, packet[..], 10, state[..n], 9) == size && packet == expected);
+        packet = [99; 1008];
+        let untouched = packet;
+        assert(delta::pack(c, packet[..size - 1], 10, state[..n], 9) == 0 && packet == untouched);
+        assert(delta::pack(c, packet[..size], 10, state[..n], 9) == size && packet == expected);
+        var scratch: u8[984] = [0; 984];
+        assert(delta::decode(scratch[..], packet[..size], 9, base[..n]) == n);
+        assert(scratch[..n] == state[..n]);
+        // A step of 101 visits each position exactly once at these sizes.
+        state[(changed * 101) % n] ^= 0x80;
+    }
+}
+
 fn snapshots() {
     var states: u8[200] = [0; 200];
     var entries: delta::Entry[2] = [delta::Entry {}; 2];
@@ -109,6 +160,8 @@ fn fanout() {
 }
 
 fn main() {
+    for n in 1..18 { densities(n); }
+    densities(984);
     fanout();
     snapshots();
     chunks();

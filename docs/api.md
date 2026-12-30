@@ -23,6 +23,7 @@ The result is zero on success or a negative Linux errno. Common failures are -22
 | `max_players` | 64 | 1–256 active players per instance |
 | `tick_hz` | 60 | 1–1,000 fixed steps per second |
 | `max_catch_up` | 4 | 1–64 recent steps to retain after a stall |
+| `preserve_ticks` | false | Set true to keep all due steps on the original timeline, overriding the catch-up limit |
 | `handshakes_per_second` | 128 | 1–100,000 HELLO and JOIN packets combined, across the server |
 | `watch_signals` | false | Set true for one server to own SIGINT and SIGTERM |
 | `policy` | `channel::Policy {}` | Per-peer settings below |
@@ -84,10 +85,13 @@ Use [server.session](replication.md#keep-a-seat-across-connections) to bind a lo
 | Call | Intended use | Result |
 | --- | --- | --- |
 | `game.update(id, bytes)` | Latest state, 1–1,168 bytes | True when Linux accepted the datagram. Old updates are never retried. |
+| `game.snapshots(frames[..])` | One latest-state packet per recipient, 1–1,168 bytes each | Count accepted by Linux. Check each `frame.sent` for the individual result. |
 | `game.broadcast(bytes)` | One snapshot for all active players | Count sent. Each peer has an independent byte budget. |
 | `game.reliable(id, bytes)` | Discrete actions, 1–512 bytes | True when copied into the 16-message window. A full window or invalid send returns false. |
 
 Each direction has one latest-state stream and one independent ordered stream. Combine related state into a single snapshot. If different objects use separate UPDATE packets, a newer packet for one can supersede an older packet for another. Use targeted updates to restrict interest or visibility. Clients have corresponding `update(bytes, tick)` and `reliable(bytes)` methods.
+
+For private replication, populate a slice of `server::Snapshot { player: id, data: payload, .. }` values. Keep each payload alive and unchanged through the call. Use a separate region for each player's filtered state, as in [Range](../examples/fps.goose). The server checks handles at send time, shares sequence numbers and byte budgets with `update`, and submits groups of up to 64 independent datagrams with Linux `sendmmsg`. After a partial write only the unsent tail uses individual sends. Rejected handles, empty or oversized payloads, exhausted budgets and failed writes all leave `sent` false. The call retains no payloads between ticks.
 
 For critical events, handle a false enqueue result. Pause the producer, retain a bounded queue or disconnect the slow consumer. On retry exhaustion the session ends. The peer acknowledges receipt into memory. For purchases and other durable operations use application-level transaction IDs and confirmations across reconnects.
 
@@ -98,6 +102,10 @@ For critical events, handle a false enqueue result. Pause the producer, retain a
 - RTT comes from matching probe replies on a local monotonic clock. The estimator smooths RTT by 1/8 and absolute deviation by 1/4. The latter is the displayed jitter.
 - Loss estimates missing sequence numbers in the most recent 64 UPDATE positions. A late packet repairs the estimate but is never delivered after a newer one. A quiet peer can time out without the estimate increasing.
 - The scheduler derives deadlines from the clock origin. `game.timer.late_us`, `max_late_us`, and `skipped` expose scheduling pressure. `timing::at_rate(game.timer, hz)` works for non-divisor rates and emits at most one due action after crossing multiple boundaries.
+
+Use `server::Config { tick_hz: 60, preserve_ticks: true, .. }` when the simulation needs consecutive steps after a stall. The standalone equivalent is `timing::ticker(60, 4, start_us, true)`. Each poll still yields at most one tick. While catching up, the server handles up to one room's worth of queued datagrams between steps, capped at 64. An empty socket ends the pass immediately. The default retains only the last `max_catch_up` due steps and counts discarded steps in `skipped`.
+
+At dispatch, `game.timer.behind` counts additional steps already due, `max_behind` tracks its peak, and `catch_up_steps` counts steps that began with a backlog. Use `timing::scheduled_us(game.timer)` for the current tick's absolute scheduled start. Compare `timing::target_tick(game.timer, server::now_us())` with `game.timer.tick` to check the backlog after completing work. If the former stays larger, the game is falling behind even when `skipped` is zero.
 
 ### Server rewind
 

@@ -1,4 +1,5 @@
 import shooter;
+import fps_view;
 import server.replay;
 
 namespace sim = shooter;
@@ -129,17 +130,22 @@ fn lifecycle() {
     assert(!sim::step(w, trail, t) && w.turn == 5);
 }
 
+// The original 16-seat recording format and digest must still work.
+const SLOTS: i64 = 16;
+const SIZE: i64 = sim::HEADER + SLOTS * sim::STRIDE;
+
 fn recording() {
     var w = sim::World {};
     var storage: u8[16384] = [0; 16384];
-    var state: u8[sim::SIZE] = [0; sim::SIZE];
+    var state: u8[SIZE] = [0; SIZE];
     var frames: history::Sample<lag::Frame>[16] = default<history::Sample<lag::Frame>[16]>();
     var trail = history::track(frames[..]);
-    sim::save(w, state[..]);
-    var log, ok = replay::begin(storage[..], sim::GAME, sim::PLAYERS, 0, state[..]);
+    sim::save(w, state[..], SLOTS);
+    var log, ok = replay::begin(storage[..], sim::GAME, SLOTS, 0, state[..]);
     assert(ok);
     for n in 1..91 {
         var t = turn(n);
+        t.players = SLOTS;
         t.before = lockstep::checksum(state[..]);
         player(t, 0, n % 4 == 0, 2);
         let movement = inputs::Move { dy: if n % 24 < 12 { 1 } else { -1 }, jump: n == 18, .. };
@@ -150,20 +156,20 @@ fn recording() {
             sim::Step { online: true, fresh: n == 1, ready: true, move: movement, .. }
         );
         assert(sim::step(w, trail, t));
-        sim::save(w, state[..]);
+        sim::save(w, state[..], SLOTS);
         t.after = lockstep::checksum(state[..]);
         assert(replay::append(log, t));
     }
     assert(w.shots > 0 && w.hits > 0);
     var r, valid = replay::open(replay::bytes(log), sim::GAME);
-    assert(valid && sim::load(w, r.checkpoint));
+    assert(valid && sim::load(w, r.checkpoint, SLOTS));
     history::reset(trail);
     var cursor = r.start;
     var t = lockstep::Turn {};
-    var local: u8[sim::SIZE] = [0; sim::SIZE];
+    var local: u8[SIZE] = [0; SIZE];
     while replay::next(r, t) {
         assert(sim::step(w, trail, t));
-        sim::save(w, local[..]);
+        sim::save(w, local[..], SLOTS);
         assert(lockstep::verify(cursor, t, lockstep::checksum(local[..])));
     }
     // A replay of this schema must produce the same bytes across targets.
@@ -176,14 +182,15 @@ fn delayed_actions() {
     var w = sim::World {};
     w.actors[0].online = true;
     sim::spawn(w.actors[0], 0);
-    var state: u8[sim::SIZE] = [0; sim::SIZE];
-    var storage: u8[2 * sim::SIZE] = [0; 2 * sim::SIZE];
+    var views: visibility::View[1] = [visibility::View {}];
+    var state: u8[fpsview::SIZE] = [0; fpsview::SIZE];
+    var storage: u8[2 * fpsview::SIZE] = [0; 2 * fpsview::SIZE];
     var entries: delta::Entry[2] = [delta::Entry {}; 2];
     var cache = delta::cache(entries[..], storage[..]);
-    sim::save(w, state[..]);
+    fpsview::prepare(w, state[..], sim::PLAYERS, views[..0]);
     assert(delta::remember(cache, 7, state[..]));
     sim::spawn(w.actors[0], 0);
-    sim::save(w, state[..]);
+    fpsview::prepare(w, state[..], sim::PLAYERS, views[..0]);
     assert(delta::remember(cache, 8, state[..]));
     var ticks: history::Sample<i64>[16] = [history::Sample<i64> {}; 16];
     var turns = history::track(ticks[..]);
@@ -199,7 +206,7 @@ fn delayed_actions() {
     for ack in [7, 8, 90, -1] {
         let n = inputs::encode(tx, packet[..], ack);
         var peer = sim::Peer {};
-        assert(sim::receive(peer, packet[..n], 102, cache, 0));
+        assert(fpsview::receive(peer, packet[..n], 102, cache, 0));
         var t = lockstep::Turn { players: sim::PLAYERS, number: 9, .. };
         let age = sim::advance(t, 0, peer, true, 103, turns, 2);
         let move, valid = inputs::decode_move(t.commands[0].data[2..]);
@@ -224,7 +231,7 @@ fn delayed_actions() {
     for ack, i in [7, 8, 8] {
         let _ = inputs::push(tx, if i < 2 { m } else { inputs::Move {} });
         let n = inputs::encode(tx, packet[..], ack);
-        assert(sim::receive(pending, packet[..n], 103, cache, 0));
+        assert(fpsview::receive(pending, packet[..n], 103, cache, 0));
     }
     for i in 2 {
         var t = turn(9 + i);
@@ -238,46 +245,7 @@ fn delayed_actions() {
     assert(!pending.queue.last.fire && !pending.queue.last.jump);
 }
 
-fn private_snapshots() {
-    var w = sim::World {};
-    for i in 2 {
-        w.actors[i].online = true;
-        sim::spawn(w.actors[i], i);
-        w.actors[i].body.pos.y = 5000;
-        w.actors[i].score = 123456;
-    }
-    var raw: u8[sim::SIZE] = [0; sim::SIZE];
-    var left: u8[sim::SIZE] = [0; sim::SIZE];
-    var right: u8[sim::SIZE] = [0; sim::SIZE];
-    sim::save(w, raw[..]);
-    assert(sim::project(w, 0, raw[..], left[..]) == 1);
-    assert(sim::project(w, 1, raw[..], right[..]) == 1);
-    assert(sim::project(w, 2, raw[..], right[..]) == -1);
-    let at = sim::HEADER + sim::STRIDE;
-    for byte in left[at..at + sim::STRIDE] { assert(byte == 0); }
-    for byte in right[sim::HEADER..at] { assert(byte == 0); }
-    var seen = sim::World {};
-    assert(sim::load(seen, left[..]) && seen.actors[0].score == 123456);
-    assert(!seen.actors[1].online && seen.actors[1].score == 0 && seen.actors[1].life == 0);
-    // Reveal, then hide again. Reusing the other viewer's state as a
-    // baseline must never yield a valid reconstructed snapshot.
-    var visible: u8[sim::SIZE] = [0; sim::SIZE];
-    w.actors[0].body.pos.y = 0;
-    sim::save(w, raw[..]);
-    assert(sim::project(w, 0, raw[..], visible[..]) == 0);
-    var packet: u8[delta::HEADER + sim::SIZE] = [0; delta::HEADER + sim::SIZE];
-    var decoded: u8[sim::SIZE] = [0; sim::SIZE];
-    let n = delta::encode(packet[..], 11, visible[..], 10, left[..]);
-    assert(packet[3] == 1 && delta::decode(decoded[..], packet[..n], 10, right[..]) == 0);
-    assert(delta::decode(decoded[..], packet[..n], 10, left[..]) == sim::SIZE);
-    assert(decoded[..] == visible[..] && sim::load(seen, decoded[..]) && seen.actors[1].online);
-    let k = delta::encode(packet[..], 12, left[..], 11, visible[..]);
-    assert(delta::decode(decoded[..], packet[..k], 11, visible[..]) == sim::SIZE);
-    assert(decoded[..] == left[..]);
-}
-
 fn main() {
-    private_snapshots();
     delayed_actions();
     canonical();
     simultaneous();

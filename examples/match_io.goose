@@ -59,13 +59,20 @@ fn load(path: const u8[:], data: u8[>..]&) -> bool {
     return read_file(path, data) && data.len <= MAX_KIB * 1024;
 }
 
-fn listen(s: server::Server&, where: udp::Address, players: i64, hz: i64) -> bool {
+fn listen(
+    s: server::Server&,
+    where: udp::Address,
+    players: i64,
+    hz: i64,
+    preserve_ticks: bool = false
+) -> bool {
     let policy = channel::Policy { ping_us: 250000, timeout_us: 3000000, .. };
     let code = s.listen(
         where,
         server::Config {
             max_players: players,
             tick_hz: hz,
+            preserve_ticks: preserve_ticks,
             watch_signals: true,
             allow_replacement: true,
             policy: policy,
@@ -112,6 +119,12 @@ fn report(game: const server::Server&, costs: const metrics::Series&) {
         game.timer.skipped,
         " late_us=",
         game.timer.max_late_us,
+        " catch_up_steps=",
+        game.timer.catch_up_steps,
+        " peak_backlog=",
+        game.timer.max_behind,
+        " dropped_updates=",
+        io.dropped_updates,
         " bytes_in=",
         io.bytes_in,
         " bytes_out=",

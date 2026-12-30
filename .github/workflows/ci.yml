@@ -48,6 +48,11 @@ jobs:
         run: |
           ./bench.sh --players 64 --seconds 3
           ./bench.sh --players 64 --seconds 3 --snapshot-hz 20
+      - name: Exercise 64 FPS seats and recover every tick after a stall
+        if: matrix.backend == 'x64' && matrix.optimization == '-O2'
+        run: |
+          python3 -B -Werror tests/games.py fps --players 64 --snapshot-hz 60 --seconds 8 --no-recovery --summary
+          python3 -B -Werror tests/games.py fps --players 4 --snapshot-hz 60 --seconds 6 --stall-ms 180 --no-recovery --summary
       - name: Exercise authenticated QUIC and encrypted matches
         if: matrix.backend == 'x64' && matrix.optimization == '-O2'
         run: |

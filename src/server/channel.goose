@@ -213,6 +213,27 @@ fn budget(p: Peer&, policy: Policy, now_us: i64, n: i64) -> bool {
     return take(p.egress, now_us, n + wire::HEADER, rate, max(2 * wire::MTU, rate / 8));
 }
 
+// Single and batched sends consume the same credit and sequence numbers.
+// Once prepared, even a failed nonblocking send counts as an attempt.
+fn begin_update(
+    io: Transport&,
+    p: Peer&,
+    policy: Policy,
+    now_us: i64,
+    tick: u32,
+    size: i64,
+    h: wire::Header&
+) -> bool {
+    if p.player == 0 || size <= 0 || size > wire::MAX_UPDATE { return false; }
+    if p.blocked || !budget(p, policy, now_us, size) {
+        io.stats.dropped_updates++;
+        return false;
+    }
+    h = packet(p, wire::UPDATE, p.next_update, tick);
+    p.next_update++;
+    return true;
+}
+
 fn update(
     io: Transport&,
     p: Peer&,
@@ -221,13 +242,8 @@ fn update(
     tick: u32,
     data: const u8[:]
 ) -> bool {
-    if p.player == 0 || data.len == 0 || data.len > wire::MAX_UPDATE { return false; }
-    if p.blocked || !budget(p, policy, now_us, data.len) {
-        io.stats.dropped_updates++;
-        return false;
-    }
-    let h = packet(p, wire::UPDATE, p.next_update, tick);
-    p.next_update++;
+    var h = wire::Header {};
+    if !begin_update(io, p, policy, now_us, tick, data.len, h) { return false; }
     return write(io, p.address, h, data);
 }
 

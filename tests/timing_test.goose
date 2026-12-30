@@ -7,6 +7,7 @@ const LIMIT: i64 = 0x7fffffffffffffff;
 fn check_deadlines(hz: i64, frames: i64) {
     let start: i64 = 9000000000000000000;
     var t = timing::ticker(hz, 4, start);
+    assert(timing::scheduled_us(t) == start);
     var now = start;
     for i in frames {
         let next = start + ((i + 1) * 1000000 + hz - 1) / hz;
@@ -15,6 +16,7 @@ fn check_deadlines(hz: i64, frames: i64) {
         assert(!timing::due(t, next - 1));
         assert(timing::wait_us(t, next) == 0);
         assert(timing::due(t, next));
+        assert(timing::scheduled_us(t) == next);
         assert(!timing::due(t, next));
         assert(t.tick == i + 1 && t.skipped == 0);
         now = next;
@@ -44,6 +46,27 @@ fn check_stalls() {
     assert(timing::wait_us(t, now) == 16667);
 }
 
+fn check_preservation() {
+    let start: i64 = 9000000000000000000;
+    var t = timing::ticker(60, 4, start, true);
+    assert(timing::target_tick(t, start - 1) == 0);
+    // The host stalls twice, including another pause midway through recovery.
+    var sent: i64 = 0;
+    for i in 150 {
+        let now = if i < 10 { start + 2000000 } else { start + 2500000 };
+        assert(timing::wait_us(t, now) == 0);
+        assert(timing::due(t, now));
+        assert(t.tick == i + 1 && t.skipped == 0 && t.previous_tick == i);
+        assert(timing::scheduled_us(t) + t.late_us == now);
+        assert(t.behind == timing::target_tick(t, now) - t.tick);
+        if timing::at_rate(t, 24) { sent++; }
+    }
+    assert(sent == 60 && t.max_behind == 139 && t.behind == 0);
+    assert(t.catch_up_steps == 149 && !timing::due(t, start + 2500000));
+    assert(timing::wait_us(t, start + 2500000) == 16667);
+    assert(timing::due(t, start + 2516667) && t.tick == 151);
+}
+
 fn check_limits() {
     var t = timing::ticker(0, -1, -22);
     assert(t.hz == 1 && t.max_catch_up == 1);
@@ -53,6 +76,7 @@ fn check_limits() {
     assert(t.hz == 1000000);
     assert(timing::due(t, LIMIT));
     assert(t.tick == LIMIT && t.skipped == LIMIT - 1);
+    assert(timing::scheduled_us(t) == LIMIT);
     assert(!timing::due(t, LIMIT));
     assert(timing::wait_us(t, LIMIT) == 1);
     assert(timing::wait_us(t, 0) == LIMIT);
@@ -147,6 +171,7 @@ fn main() {
     check_deadlines(997, 2000);
     check_deadlines(1000000, 100);
     check_stalls();
+    check_preservation();
     check_limits();
     check_latency();
     print("timing tests passed");

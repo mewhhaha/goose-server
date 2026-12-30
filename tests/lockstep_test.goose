@@ -148,7 +148,11 @@ fn full_batch() {
         assert(lockstep::submit(c, i, 1, 0xffffffff, bytes[..]));
     }
     var t = lockstep::Turn {};
+    // Reusing a local turn must clear all commands outside the coordinator.
+    t.commands[63].number = 123;
+    t.commands[63].data.append("old");
     assert(lockstep::advance(c, t, 0xffffffff, true));
+    assert(t.commands[63] == lockstep::Command {});
     var data: u8[512] = [99; 512];
     assert(lockstep::encode(data[..lockstep::MAX_BATCH - 1], t) == 0 && data[0] == 99);
     let n = lockstep::encode(data[..], t);
@@ -166,6 +170,37 @@ fn full_batch() {
     t.players++;
     t.commands[5].number++;
     assert(lockstep::encode(data[..], t) == 0);
+}
+
+fn full_record() {
+    var t = lockstep::Turn { players: 64, number: 12, before: 99, after: 100, .. };
+    for &order, i in t.commands {
+        order.number = t.number;
+        order.sequence = (i + 1) as u32;
+        let payload: u8[16] = [i as u8; 16];
+        order.data.append(payload[..]);
+    }
+    let c = lockstep::Cursor { 64, 11, 99 };
+    assert(lockstep::expected(c, t));
+    var buf: u8[lockstep::MAX_TURN_BYTES + 1] = [0; lockstep::MAX_TURN_BYTES + 1];
+    assert(lockstep::encoded_size(t) == 1368);
+    assert(lockstep::encode(buf[..lockstep::MAX_BATCH], t) == 0 && buf[0] == 0);
+    assert(lockstep::encode(buf[..1367], t) == 0 && buf[0] == 0);
+    let n = lockstep::encode(buf[..], t);
+    assert(n == lockstep::MAX_TURN_BYTES && buf[n] == 0);
+    var out = lockstep::Turn {};
+    assert(lockstep::decode(buf[..n], out) && out == t);
+    assert(!lockstep::decode(buf[..], out));
+    buf[3] = 65;
+    wire::put32(buf[..], n - 4, lockstep::checksum(buf[..n - 4]));
+    assert(!lockstep::decode(buf[..n], out) && out == t);
+    t.players = 65;
+    assert(lockstep::encoded_size(t) == 0);
+    t.players = 63;
+    assert(lockstep::encoded_size(t) == 0);
+    t.players = 64;
+    t.commands[63].number = 11;
+    assert(!lockstep::expected(c, t));
 }
 
 fn simulate(world: u32&, t: const lockstep::Turn&) -> u32, bool {
@@ -272,6 +307,7 @@ fn main() {
     tie_breaks();
     golden();
     full_batch();
+    full_record();
     synchronization();
     print("lockstep tests passed");
 }

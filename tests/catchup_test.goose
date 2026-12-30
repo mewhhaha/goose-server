@@ -199,7 +199,26 @@ fn expiry(game: server::Server&, c: client::Client&, id: u32) {
     assert(game.poll() == server::Event.Idle && pending(game, id) == 0);
 }
 
+fn local_only() {
+    // A sparse 64-seat record might fit, but the next full turn would
+    // exceed the ordered message limit. Reject the stream at setup.
+    let cursor = lockstep::Cursor { 64, 0, lockstep::checksum("x") };
+    var records: catchup::Record[1] = [catchup::Record {}; 1];
+    var log = catchup::recent(records[..], cursor);
+    var link = catchup::Link {};
+    assert(!catchup::start(link, log, "x"));
+    var t = lockstep::Turn { players: 64, number: 1, before: cursor.checksum, .. };
+    assert(lockstep::expected(cursor, t) && !catchup::append(log, t));
+    for &order in t.commands {
+        order.number = 1;
+        order.data.append("0123456789");
+    }
+    assert(lockstep::expected(cursor, t) && !catchup::append(log, t));
+    assert(log.cursor == cursor && records[0].size == 0);
+}
+
 fn main() {
+    local_only();
     var game = server::Server {};
     // Exercise the message window independently of the byte budget.
     let policy = channel::Policy { bytes_per_second: 1000000, .. };

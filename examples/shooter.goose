@@ -6,13 +6,11 @@ namespace shooter;
 import std;
 import binary;
 import server.inputs;
-import server.delta;
 import server.lag;
-import server.visibility;
 import server.lockstep;
 
 const GAME: u32 = 0x31535046;
-const PLAYERS: i64 = 16;
+const PLAYERS: i64 = 64;
 const HZ: i64 = 60;
 const SNAPSHOTS: i64 = 20;
 const BUFFER_TICKS: i64 = 2;
@@ -61,15 +59,19 @@ fn renew(a: Actor&) {
 fn spawn(a: Actor&, slot: i64) {
     renew(a);
     a.health = 100;
-    let x: i64 = if slot % 2 == 0 { -7000 } else { 7000 };
-    let lane = slot / 2;
+    // Retain the original first 16 spawns for existing recordings. Four
+    // columns on each side keep every lane clear of the walls and cover.
+    let columns: i64[4] = [7000, 5500, 8500, 4000];
+    let distance = columns[slot / 16];
+    let x: i64 = if slot % 2 == 0 { -distance } else { distance };
+    let lane = slot % 16 / 2;
     let y: i64 = if lane % 2 == 0 { lane * 1150 } else { -(lane + 1) * 1150 };
     a.body = fps::Body { pos: fps::Vec { x, y, 0 }, .. };
 }
 
-fn frame(w: const World&) -> lag::Frame {
+fn frame(w: const World&, slots: i64 = PLAYERS) -> lag::Frame {
     var f = lag::Frame {};
-    for &a, i in w.actors {
+    for &a, i in w.actors[..slots] {
         if a.online {
             f.targets[i] = lag::Target { a.life, a.body.pos };
         }
@@ -91,16 +93,20 @@ fn read_vec(data: const u8[:], at: i64) -> fps::Vec {
     };
 }
 
-// Stable layout, no aliases or native struct padding. An identical image
-// feeds replication and the per-tick replay digest.
-fn save(w: const World&, out: u8[:]) {
-    assert(out.len >= SIZE);
+// Full-fidelity simulation checkpoint. Retain the existing 40-byte record
+// format and only hash the seats declared in the journal header.
+fn size(slots: i64) -> i64 {
+    return if slots >= 1 && slots <= PLAYERS { HEADER + slots * STRIDE } else { 0 };
+}
+
+fn save(w: const World&, out: u8[:], slots: i64 = PLAYERS) {
+    assert(size(slots) > 0 && out.len >= size(slots));
     wire::put32(out, 0, GAME);
     lockstep::put_turn(out, 4, w.turn);
     wire::put32(out, 12, w.shots);
     wire::put32(out, 16, w.hits);
     wire::put32(out, 20, w.kills);
-    for &a, i in w.actors {
+    for &a, i in w.actors[..slots] {
         let p = HEADER + i * STRIDE;
         wire::put32(out, p, a.life);
         wire::put32(out, p + 4, a.score);
@@ -118,15 +124,17 @@ fn save(w: const World&, out: u8[:]) {
     }
 }
 
-fn load(w: World&, data: const u8[:]) -> bool {
-    if data.len != SIZE || binary::u32le(data, 0) != GAME { return false; }
+fn load(w: World&, data: const u8[:], slots: i64 = PLAYERS) -> bool {
+    if size(slots) == 0 || data.len != size(slots) || binary::u32le(data, 0) != GAME {
+        return false;
+    }
     var next = World {};
     next.turn = binary::u64le(data, 4) as! i64;
     if next.turn < 0 { return false; }
     next.shots = binary::u32le(data, 12);
     next.hits = binary::u32le(data, 16);
     next.kills = binary::u32le(data, 20);
-    for &a, i in next.actors {
+    for &a, i in next.actors[..slots] {
         let p = HEADER + i * STRIDE;
         a.life = binary::u32le(data, p);
         a.score = binary::u32le(data, p + 4);
@@ -188,7 +196,10 @@ fn command(t: lockstep::Turn&, i: i64, seq: u32, s: Step) {
 }
 
 fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn&) -> bool {
-    if t.players != PLAYERS || w.turn == lockstep::MAX_TURN || t.number != w.turn + 1 {
+    if t.players < 1 ||
+        t.players > PLAYERS ||
+        w.turn == lockstep::MAX_TURN ||
+        t.number != w.turn + 1 {
         return false;
     }
     if trail.slots.len == 0 ||
@@ -196,7 +207,7 @@ fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn
         return false;
     }
     var actions: Step[PLAYERS] = [Step {}; PLAYERS];
-    for &a, i in w.actors {
+    for &a, i in w.actors[..t.players] {
         let data = t.commands[i].data[..];
         if data.len == 0 { continue; }
         if data.len != 10 || data[0] > 15 || data[1] > REWIND { return false; }
@@ -217,7 +228,7 @@ fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn
         actions[i] = s;
     }
     w.turn = t.number;
-    for &a, i in w.actors {
+    for &a, i in w.actors[..t.players] {
         let cmd .= t.commands[i];
         // Preserve the generation across vacancy to isolate earlier lives.
         if cmd.data.len == 0 {
@@ -241,11 +252,11 @@ fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn
     }
     // All players move before tracing. Accumulate damage before changing
     // anyone's life so two players can eliminate one another in a tick.
-    let now = frame(w);
+    let now = frame(w, t.players);
     if !history::record(trail, t.number, now) { return false; }
     var damage: i64[PLAYERS] = [0; PLAYERS];
     var credit: i64[PLAYERS] = [0; PLAYERS];
-    for &a, i in w.actors {
+    for &a, i in w.actors[..t.players] {
         let s = actions[i];
         let m = s.move;
         if !a.online || !m.fire || a.cooldown > 0 { continue; }
@@ -268,7 +279,7 @@ fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn
         damage[hit] += 34;
     }
     var respawned = false;
-    for &a, i in w.actors {
+    for &a, i in w.actors[..t.players] {
         if damage[i] == 0 { continue; }
         a.health -= damage[i];
         if a.health <= 0 {
@@ -279,7 +290,7 @@ fn step(w: World&, trail: history::History<lag::Frame>&, t: const lockstep::Turn
         }
     }
     if respawned {
-        return history::record(trail, t.number, frame(w));
+        return history::record(trail, t.number, frame(w, t.players));
     }
     return true;
 }
@@ -302,19 +313,7 @@ struct Peer {
 // Stamp the first copy of each input with a server-selected view. Include
 // time spent in the jitter buffer and up to two redundant copies. A late
 // copy of a command cannot shift its rewind point.
-fn receive(peer: Peer&, data: const u8[:], view: i64, cache: const delta::Cache&, slot: i64) -> bool {
-    if slot < 0 || slot >= PLAYERS || !inputs::receive(peer.queue, data) { return false; }
-    // A snapshot acknowledgment can select only a retained server image.
-    // The generation in that image gates jump and fire across respawns.
-    let ack = peer.queue.snapshot_ack;
-    var life: u32 = 0;
-    if ack >= 0 && ack <= 0xffffffff {
-        let baseline = delta::lookup(cache, ack as u32);
-        let at = HEADER + slot * STRIDE;
-        if baseline.len == SIZE && baseline[at + 12] & 1 != 0 {
-            life = binary::u32le(baseline, at);
-        }
-    }
+fn stamp(peer: Peer&, view: i64, life: u32) {
     for &entry, i in peer.queue.slots {
         if !entry.used { continue; }
         let stamp .= peer.arrivals[i];
@@ -322,7 +321,6 @@ fn receive(peer: Peer&, data: const u8[:], view: i64, cache: const delta::Cache&
         let older: i64 = peer.queue.newest - entry.sequence;
         stamp = Receipt { true, entry.sequence, view - min(older, inputs::COPIES - 1), life };
     }
-    return true;
 }
 
 // A button held by the previous actor cannot turn a new press into
@@ -385,20 +383,4 @@ fn advance(
     peer.fresh = false;
     peer.resume = false;
     return rewind;
-}
-
-// Re-evaluate the audience on the authority. Never derive a packet for one
-// player from another player's private baseline, even if the viewer changes.
-fn project(w: const World&, viewer: i64, state: const u8[:], out: u8[:]) -> i64 {
-    if viewer < 0 || viewer >= PLAYERS || !w.actors[viewer].online || state.len != SIZE { return -1; }
-    let eye = fps::eye(w.actors[viewer].body.pos);
-    var visible: bool[PLAYERS] = [false; PLAYERS];
-    var hidden: i64 = 0;
-    for &a, i in w.actors {
-        if !a.online { continue; }
-        visible[i] = i == viewer || visibility::body(eye, a.body.pos, WALLS[..], 30000.0);
-        if !visible[i] { hidden++; }
-    }
-    if !visibility::project(out, state, HEADER, visible[..]) { return -1; }
-    return hidden;
 }

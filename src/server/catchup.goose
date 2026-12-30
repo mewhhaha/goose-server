@@ -24,7 +24,12 @@ fn recent(storage: Record[:], cursor: lockstep::Cursor) -> Recent {
 }
 
 fn append(log: Recent&, turn: const lockstep::Turn&) -> bool {
-    if log.records.len == 0 || !lockstep::expected(log.cursor, turn) { return false; }
+    const assert lockstep::MAX_BATCH < ordered::MAX_SIZE, "reserve an application type byte";
+    if log.records.len == 0 ||
+        turn.players > lockstep::MAX_PLAYERS ||
+        !lockstep::follows(log.cursor, turn) {
+        return false;
+    }
     let entry .= log.records[turn.number % log.records.len];
     let size = lockstep::encode(entry.bytes[..], turn);
     if size == 0 { return false; }
@@ -44,6 +49,7 @@ struct Link {
 // until done(link.stream). Once the first fragment is queued, a new ID
 // would interrupt the receiver. Finish this stream before starting another.
 fn start(link: Link&, log: const Recent&, checkpoint: const u8[:]) -> bool {
+    if log.cursor.players < 1 || log.cursor.players > lockstep::MAX_PLAYERS { return false; }
     if link.stream.offset > 0 && !transfer::done(link.stream) { return false; }
     var id = link.stream.id + 1;
     if id == 0 { id = 1; }
@@ -74,7 +80,11 @@ fn pump(
     limit: i64 = 8
 ) -> Status {
     if !game.active(player) { return Status.Closed; }
-    if link.stream.id == 0 || link.completed > log.cursor.turn || log.records.len == 0 {
+    if link.stream.id == 0 ||
+        link.completed > log.cursor.turn ||
+        log.cursor.players < 1 ||
+        log.cursor.players > lockstep::MAX_PLAYERS ||
+        log.records.len == 0 {
         return Status.Rebase;
     }
     var budget = clamp(limit, 0, ordered::WINDOW);

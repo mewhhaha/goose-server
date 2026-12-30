@@ -7,7 +7,7 @@ Build an authoritative multiplayer game in Goose. A single event loop handles UD
 - **Actions** have a separate ordered stream with acknowledgments, selective retries, and a bounded queue. Snapshots can be delivered while an earlier action awaits a retry.
 - **Latency** is measured for each player. Use the round-trip time, jitter, and recent loss estimate to tune interpolation, or rewind a bounded history for hit tests.
 - **Client prediction** lets a player see local movement immediately, then replay only unconfirmed inputs over the server's corrected position.
-- **Overload** has explicit limits on player count, pending challenges, retries, packet rate, outgoing bytes, and catch-up steps. You can inspect drops, retries, and skipped ticks.
+- **Overload** has explicit limits on player count, pending challenges, retries, packet rate and outgoing bytes. Choose bounded catch-up or retain every simulation tick. Track backlog, lateness and skipped steps.
 
 The library, optional client, Linux host extension and all three example games are Goose source. [goose-to-wasm](https://github.com/mewhhaha/goose-to-wasm) compiles them to Wasm64 and [mewhhaha/wtime](https://github.com/mewhhaha/wtime) compiles the modules into static Linux executables.
 
@@ -20,7 +20,7 @@ On Linux x86-64, use Bash, curl, tar, gzip and GNU coreutils. The first build do
 | Game | Simulation | What to reuse |
 | --- | --- | --- |
 | [RTS](docs/rts.md) | 20 Hz, 8 seats, 16–8,192 units | Scheduled orders, deterministic lockstep, shared navigation fields, collision avoidance, desync repair and catch-up |
-| [FPS](docs/fps.md) | 60 Hz, 16 seats, 20–60 snapshots/s | Redundant inputs, predicted movement, reconciliation, interpolated opponents, hitbox rewind, visibility filtering and delta snapshots |
+| [FPS](docs/fps.md) | 60 Hz, up to 64 seats, 20–60 snapshots/s | Redundant inputs, predicted movement, reconciliation, interpolated opponents, hitbox rewind, private delta snapshots and batched sends |
 | [Tag](examples/arena.goose) | 60 Hz, 20 snapshots/s | A small interactive terminal game with an authoritative server and bot client |
 
 Start a complete headless match with Python 3.10+ and the standard library. The runner builds both games, launches separate compiled players, exercises reconnection and verifies an entire replay. Add `--impaired` to delay and drop packets on one connection. Use a fresh recording filename.
@@ -29,6 +29,15 @@ Start a complete headless match with Python 3.10+ and the standard library. The 
 ./games.sh rts --players 4 --units 2048 --impaired --summary
 ./games.sh fps --players 4 --seconds 10 --snapshot-hz 60 --record build/round.gsr --summary
 ```
+
+To [check a full FPS room](docs/fps.md#check-a-full-room) at 60 simulation ticks and 60 private snapshots per player per second, run
+
+```sh
+./games.sh fps --players 64 --snapshot-hz 60 --seconds 120 \
+  --isolate --no-recovery --require-realtime --summary
+```
+
+The FPS clock keeps every step after a stall. A late step can still cause a hitch. The [64-player measurements](docs/performance.md#64-player-fps) include both lateness and game-client feedback.
 
 The summary compares the slowest steps with the tick budget, reports FPS input confirmation or RTS orders, and verifies the replay. Omit `--summary` for JSON with per-player counters. Add `--secure` to include QUIC. For a faster FPS response, [tune the input queue](docs/fps.md#keep-input-latency-from-building-up) and compare corrections under packet loss.
 
@@ -104,7 +113,7 @@ Keep your code in a separate project if you prefer. Run `/path/to/goose-server/b
 
 ## Verify and measure
 
-In [two-minute encrypted matches](docs/performance.md#full-encrypted-matches) on one shared four-CPU VM, p99 server step time was 20.16 ms for 8,192 RTS units and 2.49 ms for 16 FPS players. Both matches had six over-budget steps. FPS also skipped eight clock ticks. Use these as starting points for testing your game's worst cases.
+In a [15-minute 64-player FPS match](docs/performance.md#64-player-fps) on one shared VM, the server averaged 60.00 Hz over loopback UDP, completed 54,014 steps and skipped zero. Including scheduling delays, 1,028 steps finished late (1.90%). It sent 3,456,016 private snapshots and verified the full replay. The [measurements](docs/performance.md#64-player-fps) also cover QUIC, packet loss and a forced stall. Measure your own map and host under load.
 
 ```sh
 ./test.sh
