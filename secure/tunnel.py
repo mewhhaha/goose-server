@@ -10,7 +10,8 @@ import signal
 import ssl
 import sys
 
-from aioquic.asyncio import connect
+import certifi
+from qh3.asyncio import connect
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 
@@ -56,6 +57,7 @@ async def gateway(args):
     config = configuration(client=False)
     private_file(args.key)
     try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(args.cert, args.key, password=b"")
         config.load_cert_chain(args.cert, args.key)
     except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
         raise ValueError("use a certificate chain and its matching unencrypted PEM key") from exc
@@ -91,17 +93,20 @@ async def client(args):
     config = configuration(client=True)
     config.server_name = args.server_name or args.host
     config.verify_mode = ssl.CERT_REQUIRED
+    config.verify_hostname = True
     if args.ca:
         pem = args.ca.read_bytes()
         if not x509.load_pem_x509_certificates(pem):
             raise ValueError("empty CA bundle")
         config.load_verify_locations(cadata=pem)
+    else:
+        config.load_verify_locations(cafile=certifi.where())
     factory = partial(Link, local_port=args.local_port)
     # Do not send credentials or application bytes until certificate and
     # hostname verification have completed. There is no 0-RTT path.
     async with connect(args.host, args.port, configuration=config,
                        create_protocol=factory, wait_connected=True) as link:
-        link.quic_connection.send_stream_data(0, token, end_stream=True)
+        link._quic.send_stream_data(0, token, end_stream=True)
         link.transmit()
         await link.ready.wait()
         if link.sock is None:

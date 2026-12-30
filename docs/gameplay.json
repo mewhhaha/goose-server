@@ -6,10 +6,12 @@
     "optimization": "-O2",
     "goose_to_wasm": "v2026.6-35",
     "wtime": "v0.18.59",
+    "quic": "qh3 2.1.2",
     "isolate": true,
     "impaired": true,
     "recovery": true
   },
+  "profile_buffer_ticks": 2,
   "profiles": [
     {
       "game": "fps",
@@ -17,42 +19,44 @@
       "seconds": 30,
       "gateways": 0,
       "server": {
-        "bytes": 2105165,
-        "bytes_in": 2151548,
-        "bytes_out": 2536825,
-        "deltas": 9100,
-        "digest": 2869043233,
+        "buffer_ticks": 2,
+        "bytes": 2105884,
+        "bytes_in": 2163380,
+        "bytes_out": 2537608,
+        "deltas": 9101,
+        "digest": 4092494307,
         "encoded": 9599,
-        "full": 499,
-        "hidden": 13589,
-        "hits": 2507,
-        "inputs": 28325,
+        "full": 498,
+        "hidden": 13623,
+        "hits": 2492,
+        "inputs": 28492,
         "invalid": 0,
         "joins": 17,
-        "kills": 794,
-        "late_us": 59116,
+        "kills": 805,
+        "late_us": 10161,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 43803,
-        "over_budget": 3,
-        "p50_step_us": 46,
-        "p95_step_us": 1191,
-        "p99_step_us": 2883,
+        "max_step_us": 15575,
+        "over_budget": 0,
+        "p50_step_us": 25,
+        "p95_step_us": 1417,
+        "p99_step_us": 3413,
         "raw_bytes": 6373736,
-        "recorded_turns": 1800,
-        "recording_bytes": 479416,
+        "recorded_turns": 1801,
+        "recording_bytes": 479668,
         "retries": 1,
         "send_errors": 0,
-        "shots": 3522,
-        "skipped": 1,
+        "shots": 3540,
+        "skipped": 0,
         "snapshot_hz": 20,
-        "turns": 1800,
-        "unavailable_views": 14,
-        "window": 1800
+        "trimmed": 15,
+        "turns": 1801,
+        "unavailable_views": 0,
+        "window": 1801
       },
       "resources": {
         "server": {
-          "cpu_seconds": 1.38,
+          "cpu_seconds": 1.4,
           "peak_kib": 17552
         }
       },
@@ -62,19 +66,19 @@
         "delayed": 129,
         "disconnects_lost": 2,
         "duplicates": 29,
-        "inputs_lost": 154,
+        "inputs_lost": 156,
         "snapshots_lost": 46
       },
-      "verified_replay_bytes": 479416,
+      "verified_replay_bytes": 479668,
       "regular_median": {
-        "p50_feedback_us": 58986,
-        "p95_feedback_us": 83081,
-        "p99_feedback_us": 88291
+        "p50_feedback_us": 41965,
+        "p95_feedback_us": 66743,
+        "p99_feedback_us": 83482
       },
       "impaired": {
-        "p50_feedback_us": 115062,
-        "p95_feedback_us": 168955,
-        "p99_feedback_us": 195730
+        "p50_feedback_us": 92606,
+        "p95_feedback_us": 152940,
+        "p99_feedback_us": 171489
       }
     },
     {
@@ -83,76 +87,77 @@
       "seconds": 30,
       "gateways": 1,
       "server": {
-        "bytes": 2095735,
-        "bytes_in": 2086408,
-        "bytes_out": 2525371,
-        "deltas": 9088,
-        "digest": 1362532255,
-        "encoded": 9576,
-        "full": 488,
-        "hidden": 13463,
-        "hits": 2117,
-        "inputs": 27411,
+        "buffer_ticks": 2,
+        "bytes": 2109687,
+        "bytes_in": 2135716,
+        "bytes_out": 2540195,
+        "deltas": 9100,
+        "digest": 2537849273,
+        "encoded": 9599,
+        "full": 499,
+        "hidden": 13351,
+        "hits": 2395,
+        "inputs": 28112,
         "invalid": 0,
         "joins": 17,
-        "kills": 690,
-        "late_us": 61594,
+        "kills": 762,
+        "late_us": 66587,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 102234,
-        "over_budget": 4,
-        "p50_step_us": 25,
-        "p95_step_us": 408,
-        "p99_step_us": 1099,
-        "raw_bytes": 6358464,
-        "recorded_turns": 1788,
-        "recording_bytes": 475916,
-        "retries": 3,
+        "max_step_us": 30565,
+        "over_budget": 1,
+        "p50_step_us": 26,
+        "p95_step_us": 576,
+        "p99_step_us": 2075,
+        "raw_bytes": 6373736,
+        "recorded_turns": 1801,
+        "recording_bytes": 479458,
+        "retries": 1,
         "send_errors": 0,
-        "shots": 3379,
-        "skipped": 13,
+        "shots": 3501,
+        "skipped": 1,
         "snapshot_hz": 20,
-        "turns": 1788,
-        "unavailable_views": 123,
-        "window": 1788
+        "trimmed": 67,
+        "turns": 1801,
+        "unavailable_views": 31,
+        "window": 1801
       },
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 17.61,
-            "peak_kib": 36396
+            "cpu_seconds": 14.13,
+            "peak_kib": 36892
           }
         ],
         "server": {
-          "cpu_seconds": 1.51,
-          "peak_kib": 17548
+          "cpu_seconds": 1.67,
+          "peak_kib": 17544
         }
       },
       "gateway_counters": {
         "admitted": 16,
-        "dropped": 3,
-        "received": 31345,
-        "sent": 13412,
+        "received": 32059,
+        "sent": 13440,
         "workers": 1
       },
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 125,
+        "delayed": 129,
         "disconnects_lost": 2,
         "duplicates": 29,
-        "inputs_lost": 148,
-        "snapshots_lost": 45
+        "inputs_lost": 154,
+        "snapshots_lost": 46
       },
-      "verified_replay_bytes": 475916,
+      "verified_replay_bytes": 479458,
       "regular_median": {
-        "p50_feedback_us": 75986,
-        "p95_feedback_us": 128722,
-        "p99_feedback_us": 192364
+        "p50_feedback_us": 59476,
+        "p95_feedback_us": 84640,
+        "p99_feedback_us": 96106
       },
       "impaired": {
-        "p50_feedback_us": 120819,
-        "p95_feedback_us": 194602,
-        "p99_feedback_us": 248648
+        "p50_feedback_us": 103371,
+        "p95_feedback_us": 167650,
+        "p99_feedback_us": 204011
       }
     },
     {
@@ -161,87 +166,89 @@
       "seconds": 30,
       "gateways": 4,
       "server": {
-        "bytes": 2109618,
-        "bytes_in": 2138632,
-        "bytes_out": 2540534,
-        "deltas": 9097,
-        "digest": 3976448183,
-        "encoded": 9600,
-        "full": 503,
-        "hidden": 13953,
-        "hits": 2326,
-        "inputs": 28151,
+        "buffer_ticks": 2,
+        "bytes": 2110639,
+        "bytes_in": 2157132,
+        "bytes_out": 2541403,
+        "deltas": 9103,
+        "digest": 1352568252,
+        "encoded": 9602,
+        "full": 499,
+        "hidden": 13535,
+        "hits": 2523,
+        "inputs": 28422,
         "invalid": 0,
         "joins": 17,
-        "kills": 758,
-        "late_us": 63584,
+        "kills": 810,
+        "late_us": 62740,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 10491,
+        "max_step_us": 4288,
         "over_budget": 0,
-        "p50_step_us": 25,
-        "p95_step_us": 389,
-        "p99_step_us": 851,
-        "raw_bytes": 6374400,
-        "recorded_turns": 1798,
-        "recording_bytes": 478688,
-        "retries": 3,
+        "p50_step_us": 26,
+        "p95_step_us": 394,
+        "p99_step_us": 1616,
+        "raw_bytes": 6375728,
+        "recorded_turns": 1803,
+        "recording_bytes": 479892,
+        "retries": 1,
         "send_errors": 0,
-        "shots": 3475,
-        "skipped": 3,
+        "shots": 3532,
+        "skipped": 0,
         "snapshot_hz": 20,
-        "turns": 1798,
-        "unavailable_views": 43,
-        "window": 1798
+        "trimmed": 48,
+        "turns": 1803,
+        "unavailable_views": 0,
+        "window": 1803
       },
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 5.77,
-            "peak_kib": 35336
+            "cpu_seconds": 5.16,
+            "peak_kib": 36660
           },
           {
-            "cpu_seconds": 5.94,
-            "peak_kib": 35940
+            "cpu_seconds": 4.66,
+            "peak_kib": 36716
           },
           {
-            "cpu_seconds": 5.92,
-            "peak_kib": 35744
+            "cpu_seconds": 4.8,
+            "peak_kib": 37552
           },
           {
-            "cpu_seconds": 6.01,
-            "peak_kib": 35736
+            "cpu_seconds": 5.7,
+            "peak_kib": 36644
           }
         ],
         "server": {
-          "cpu_seconds": 1.31,
-          "peak_kib": 17548
+          "cpu_seconds": 1.68,
+          "peak_kib": 17544
         }
       },
       "gateway_counters": {
         "admitted": 16,
-        "received": 32103,
-        "sent": 13452,
+        "received": 32375,
+        "sent": 13448,
         "workers": 4
       },
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 127,
+        "delayed": 130,
         "disconnects_lost": 2,
         "duplicates": 29,
-        "inputs_lost": 152,
-        "snapshots_lost": 45
+        "inputs_lost": 154,
+        "snapshots_lost": 46
       },
-      "verified_replay_bytes": 478688,
+      "verified_replay_bytes": 479892,
       "regular_median": {
-        "p50_feedback_us": 59503,
-        "p95_feedback_us": 95572,
-        "p99_feedback_us": 121833
+        "p50_feedback_us": 52852,
+        "p95_feedback_us": 81601,
+        "p99_feedback_us": 84655
       },
       "impaired": {
-        "p50_feedback_us": 114874,
-        "p95_feedback_us": 171681,
-        "p99_feedback_us": 196933
+        "p50_feedback_us": 101679,
+        "p95_feedback_us": 154798,
+        "p99_feedback_us": 186107
       }
     },
     {
@@ -250,64 +257,66 @@
       "seconds": 30,
       "gateways": 0,
       "server": {
-        "bytes": 5316833,
-        "bytes_in": 2124620,
-        "bytes_out": 6360429,
-        "deltas": 28263,
-        "digest": 3170552303,
-        "encoded": 28751,
-        "full": 488,
-        "hidden": 40821,
-        "hits": 3053,
-        "inputs": 28028,
+        "buffer_ticks": 2,
+        "bytes": 5303688,
+        "bytes_in": 2145740,
+        "bytes_out": 6347348,
+        "deltas": 28251,
+        "digest": 2863991108,
+        "encoded": 28738,
+        "full": 487,
+        "hidden": 40874,
+        "hits": 3152,
+        "inputs": 28325,
         "invalid": 0,
         "joins": 17,
-        "kills": 989,
-        "late_us": 63167,
+        "kills": 1013,
+        "late_us": 56473,
         "limited": 0,
-        "max_rewind": 10,
-        "max_step_us": 78791,
-        "over_budget": 5,
-        "p50_step_us": 402,
-        "p95_step_us": 1646,
-        "p99_step_us": 7160,
-        "raw_bytes": 19090664,
-        "recorded_turns": 1799,
-        "recording_bytes": 479066,
+        "max_rewind": 11,
+        "max_step_us": 38720,
+        "over_budget": 1,
+        "p50_step_us": 432,
+        "p95_step_us": 3069,
+        "p99_step_us": 5123,
+        "raw_bytes": 19082032,
+        "recorded_turns": 1797,
+        "recording_bytes": 478632,
         "retries": 1,
         "send_errors": 0,
-        "shots": 3553,
-        "skipped": 3,
+        "shots": 3568,
+        "skipped": 4,
         "snapshot_hz": 60,
-        "turns": 1799,
-        "unavailable_views": 6,
-        "window": 1799
+        "trimmed": 53,
+        "turns": 1797,
+        "unavailable_views": 10,
+        "window": 1797
       },
       "resources": {
         "server": {
-          "cpu_seconds": 2.29,
-          "peak_kib": 17548
+          "cpu_seconds": 2.68,
+          "peak_kib": 17544
         }
       },
       "gateway_counters": null,
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 193,
+        "delayed": 194,
         "disconnects_lost": 2,
         "duplicates": 88,
-        "inputs_lost": 152,
+        "inputs_lost": 154,
         "snapshots_lost": 138
       },
-      "verified_replay_bytes": 479066,
+      "verified_replay_bytes": 478632,
       "regular_median": {
-        "p50_feedback_us": 18034,
-        "p95_feedback_us": 42985,
-        "p99_feedback_us": 51168
+        "p50_feedback_us": 33907,
+        "p95_feedback_us": 42444,
+        "p99_feedback_us": 49206
       },
       "impaired": {
-        "p50_feedback_us": 95469,
-        "p95_feedback_us": 117369,
-        "p99_feedback_us": 155049
+        "p50_feedback_us": 76546,
+        "p95_feedback_us": 96688,
+        "p99_feedback_us": 144863
       }
     },
     {
@@ -316,75 +325,77 @@
       "seconds": 30,
       "gateways": 1,
       "server": {
-        "bytes": 5401324,
-        "bytes_in": 2146056,
-        "bytes_out": 6445104,
-        "deltas": 28237,
-        "digest": 2174502577,
-        "encoded": 28741,
-        "full": 504,
-        "hidden": 41101,
-        "hits": 2444,
-        "inputs": 28263,
+        "buffer_ticks": 2,
+        "bytes": 5372750,
+        "bytes_in": 2151244,
+        "bytes_out": 6414810,
+        "deltas": 28220,
+        "digest": 1002321771,
+        "encoded": 28712,
+        "full": 492,
+        "hidden": 40553,
+        "hits": 3085,
+        "inputs": 28397,
         "invalid": 0,
         "joins": 17,
-        "kills": 806,
-        "late_us": 54369,
+        "kills": 976,
+        "late_us": 66557,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 5114,
-        "over_budget": 0,
-        "p50_step_us": 233,
-        "p95_step_us": 389,
-        "p99_step_us": 804,
-        "raw_bytes": 19084024,
+        "max_step_us": 106533,
+        "over_budget": 2,
+        "p50_step_us": 240,
+        "p95_step_us": 1161,
+        "p99_step_us": 2442,
+        "raw_bytes": 19064768,
         "recorded_turns": 1798,
-        "recording_bytes": 478674,
-        "retries": 3,
+        "recording_bytes": 478492,
+        "retries": 1,
         "send_errors": 0,
-        "shots": 3434,
-        "skipped": 3,
+        "shots": 3553,
+        "skipped": 5,
         "snapshot_hz": 60,
+        "trimmed": 156,
         "turns": 1798,
-        "unavailable_views": 3,
+        "unavailable_views": 12,
         "window": 1798
       },
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 18.18,
-            "peak_kib": 37088
+            "cpu_seconds": 15.36,
+            "peak_kib": 37628
           }
         ],
         "server": {
-          "cpu_seconds": 1.32,
-          "peak_kib": 17548
+          "cpu_seconds": 1.97,
+          "peak_kib": 17544
         }
       },
       "gateway_counters": {
         "admitted": 16,
-        "received": 32225,
-        "sent": 32604,
+        "received": 32344,
+        "sent": 32551,
         "workers": 1
       },
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 192,
+        "delayed": 195,
         "disconnects_lost": 2,
         "duplicates": 87,
-        "inputs_lost": 154,
-        "snapshots_lost": 137
+        "inputs_lost": 155,
+        "snapshots_lost": 138
       },
-      "verified_replay_bytes": 478674,
+      "verified_replay_bytes": 478492,
       "regular_median": {
-        "p50_feedback_us": 41123,
-        "p95_feedback_us": 119707,
-        "p99_feedback_us": 136893
+        "p50_feedback_us": 48361,
+        "p95_feedback_us": 53089,
+        "p99_feedback_us": 98639
       },
       "impaired": {
-        "p50_feedback_us": 106364,
-        "p95_feedback_us": 144465,
-        "p99_feedback_us": 178216
+        "p50_feedback_us": 82731,
+        "p95_feedback_us": 103670,
+        "p99_feedback_us": 153068
       }
     },
     {
@@ -393,88 +404,89 @@
       "seconds": 30,
       "gateways": 4,
       "server": {
-        "bytes": 5359566,
-        "bytes_in": 2118248,
-        "bytes_out": 6402354,
-        "deltas": 28222,
-        "digest": 1652464697,
-        "encoded": 28724,
-        "full": 502,
-        "hidden": 41929,
-        "hits": 2680,
-        "inputs": 27910,
+        "buffer_ticks": 2,
+        "bytes": 5367623,
+        "bytes_in": 2140756,
+        "bytes_out": 6411955,
+        "deltas": 28275,
+        "digest": 1173120298,
+        "encoded": 28773,
+        "full": 498,
+        "hidden": 40735,
+        "hits": 2781,
+        "inputs": 28227,
         "invalid": 0,
         "joins": 17,
-        "kills": 872,
-        "late_us": 56374,
+        "kills": 909,
+        "late_us": 64755,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 97719,
-        "over_budget": 3,
-        "p50_step_us": 281,
-        "p95_step_us": 555,
-        "p99_step_us": 2221,
-        "raw_bytes": 19072736,
-        "recorded_turns": 1797,
-        "recording_bytes": 478380,
-        "retries": 3,
+        "max_step_us": 95864,
+        "over_budget": 1,
+        "p50_step_us": 293,
+        "p95_step_us": 1333,
+        "p99_step_us": 2603,
+        "raw_bytes": 19105272,
+        "recorded_turns": 1802,
+        "recording_bytes": 479612,
+        "retries": 1,
         "send_errors": 0,
-        "shots": 3511,
-        "skipped": 5,
+        "shots": 3559,
+        "skipped": 1,
         "snapshot_hz": 60,
-        "turns": 1797,
-        "unavailable_views": 24,
-        "window": 1797
+        "trimmed": 46,
+        "turns": 1802,
+        "unavailable_views": 3,
+        "window": 1802
       },
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 6.5,
-            "peak_kib": 35316
+            "cpu_seconds": 7.15,
+            "peak_kib": 37284
           },
           {
-            "cpu_seconds": 6.76,
-            "peak_kib": 35300
+            "cpu_seconds": 6.72,
+            "peak_kib": 36660
           },
           {
-            "cpu_seconds": 6.86,
-            "peak_kib": 35928
+            "cpu_seconds": 7.49,
+            "peak_kib": 36624
           },
           {
-            "cpu_seconds": 7.01,
-            "peak_kib": 35276
+            "cpu_seconds": 6.98,
+            "peak_kib": 37316
           }
         ],
         "server": {
-          "cpu_seconds": 1.63,
-          "peak_kib": 17548
+          "cpu_seconds": 2.32,
+          "peak_kib": 17544
         }
       },
       "gateway_counters": {
         "admitted": 16,
-        "dropped": 29,
-        "received": 31872,
-        "sent": 32573,
+        "received": 32182,
+        "sent": 32622,
         "workers": 4
       },
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 190,
+        "delayed": 194,
         "disconnects_lost": 2,
-        "duplicates": 87,
-        "inputs_lost": 152,
-        "snapshots_lost": 137
+        "duplicates": 88,
+        "inputs_lost": 154,
+        "snapshots_lost": 138
       },
-      "verified_replay_bytes": 478380,
+      "verified_replay_bytes": 479612,
       "regular_median": {
-        "p50_feedback_us": 47145,
-        "p95_feedback_us": 80897,
-        "p99_feedback_us": 127581
+        "p50_feedback_us": 34787,
+        "p95_feedback_us": 48612,
+        "p99_feedback_us": 57893
       },
       "impaired": {
-        "p50_feedback_us": 95307,
-        "p95_feedback_us": 133364,
-        "p99_feedback_us": 171922
+        "p50_feedback_us": 79917,
+        "p95_feedback_us": 100573,
+        "p99_feedback_us": 135292
       }
     }
   ],
@@ -485,27 +497,27 @@
       "seconds": 120,
       "gateways": 2,
       "server": {
-        "bytes_in": 1364878,
-        "bytes_out": 2602921,
+        "bytes_in": 1370898,
+        "bytes_out": 2607491,
         "checkpoints": 10,
-        "deferred": 5,
-        "digest": 2469791884,
+        "deferred": 14,
+        "digest": 2051004982,
         "joins": 9,
-        "late": 5,
-        "late_us": 63925,
+        "late": 13,
+        "late_us": 78415,
         "limited": 0,
-        "max_step_us": 104919,
-        "moves": 16679812,
-        "noops": 9662,
-        "orders": 9538,
-        "over_budget": 7,
-        "p50_step_us": 3774,
-        "p95_step_us": 8153,
-        "p99_step_us": 22007,
+        "max_step_us": 119089,
+        "moves": 16677055,
+        "noops": 9660,
+        "orders": 9540,
+        "over_budget": 6,
+        "p50_step_us": 6449,
+        "p95_step_us": 13966,
+        "p99_step_us": 20158,
         "recorded_turns": 2400,
-        "recording_bytes": 173058,
+        "recording_bytes": 173072,
         "rejected": 0,
-        "retries": 108,
+        "retries": 192,
         "send_errors": 0,
         "skipped": 0,
         "turns": 2400,
@@ -515,23 +527,23 @@
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 15.54,
-            "peak_kib": 35324
+            "cpu_seconds": 14.44,
+            "peak_kib": 37048
           },
           {
-            "cpu_seconds": 13.94,
-            "peak_kib": 35792
+            "cpu_seconds": 14.35,
+            "peak_kib": 37352
           }
         ],
         "server": {
-          "cpu_seconds": 12.69,
-          "peak_kib": 20348
+          "cpu_seconds": 19.77,
+          "peak_kib": 20344
         }
       },
       "gateway_counters": {
         "admitted": 8,
-        "received": 36950,
-        "sent": 36969,
+        "received": 37096,
+        "sent": 37097,
         "workers": 2
       },
       "relay_counters": {
@@ -541,9 +553,9 @@
         "disconnects_lost": 2,
         "order_lost": 1
       },
-      "verified_replay_bytes": 173058,
+      "verified_replay_bytes": 173072,
       "client_turns": [
-        2400,
+        2399,
         2400,
         2400,
         2400,
@@ -551,7 +563,22 @@
         2400,
         2400,
         2400
-      ]
+      ],
+      "applied_orders": [
+        1179,
+        1195,
+        1194,
+        1194,
+        1194,
+        1195,
+        1195,
+        1194
+      ],
+      "qemu_aarch64_replay": {
+        "turns": 2400,
+        "digest": 2051004982,
+        "units": 8192
+      }
     },
     {
       "game": "fps",
@@ -559,88 +586,565 @@
       "seconds": 120,
       "gateways": 4,
       "server": {
-        "bytes": 21456591,
-        "bytes_in": 8611696,
-        "bytes_out": 25626227,
-        "deltas": 113187,
-        "digest": 91346534,
-        "encoded": 115130,
-        "full": 1943,
-        "hidden": 163770,
-        "hits": 10066,
-        "inputs": 113586,
+        "buffer_ticks": 2,
+        "bytes": 21486382,
+        "bytes_in": 8571844,
+        "bytes_out": 25652282,
+        "deltas": 113142,
+        "digest": 1663609715,
+        "encoded": 115071,
+        "full": 1929,
+        "hidden": 164015,
+        "hits": 11389,
+        "inputs": 113196,
         "invalid": 0,
         "joins": 17,
-        "kills": 3316,
-        "late_us": 63373,
+        "kills": 3731,
+        "late_us": 64168,
         "limited": 0,
         "max_rewind": 12,
-        "max_step_us": 38976,
-        "over_budget": 3,
-        "p50_step_us": 286,
-        "p95_step_us": 513,
-        "p99_step_us": 1353,
-        "raw_bytes": 76446320,
-        "recorded_turns": 7199,
-        "recording_bytes": 1915186,
-        "retries": 3,
+        "max_step_us": 104584,
+        "over_budget": 6,
+        "p50_step_us": 290,
+        "p95_step_us": 1350,
+        "p99_step_us": 2488,
+        "raw_bytes": 76407144,
+        "recorded_turns": 7195,
+        "recording_bytes": 1914206,
+        "retries": 1,
         "send_errors": 0,
-        "shots": 13952,
-        "skipped": 4,
+        "shots": 14274,
+        "skipped": 8,
         "snapshot_hz": 60,
-        "turns": 7199,
-        "unavailable_views": 10,
-        "window": 7199
+        "trimmed": 149,
+        "turns": 7195,
+        "unavailable_views": 11,
+        "window": 7195
       },
       "resources": {
         "gateways": [
           {
-            "cpu_seconds": 30.33,
-            "peak_kib": 35360
+            "cpu_seconds": 22.41,
+            "peak_kib": 37368
           },
           {
-            "cpu_seconds": 29.15,
-            "peak_kib": 35820
+            "cpu_seconds": 22.31,
+            "peak_kib": 37344
           },
           {
-            "cpu_seconds": 28.45,
-            "peak_kib": 35312
+            "cpu_seconds": 22.16,
+            "peak_kib": 37692
           },
           {
-            "cpu_seconds": 26.52,
-            "peak_kib": 35688
+            "cpu_seconds": 22.7,
+            "peak_kib": 37252
           }
         ],
         "server": {
-          "cpu_seconds": 5.72,
-          "peak_kib": 17544
+          "cpu_seconds": 8.52,
+          "peak_kib": 17548
         }
       },
       "gateway_counters": {
         "admitted": 16,
-        "received": 129134,
-        "sent": 130287,
+        "received": 128689,
+        "sent": 130171,
         "workers": 4
       },
       "relay_counters": {
         "ack_lost": 1,
-        "delayed": 775,
+        "delayed": 774,
         "disconnects_lost": 2,
         "duplicates": 351,
         "inputs_lost": 620,
         "snapshots_lost": 553
       },
-      "verified_replay_bytes": 1915186,
+      "verified_replay_bytes": 1914206,
       "regular_median": {
-        "p50_feedback_us": 61772,
-        "p95_feedback_us": 109144,
-        "p99_feedback_us": 133882
+        "p50_feedback_us": 34019,
+        "p95_feedback_us": 50538,
+        "p99_feedback_us": 56956
       },
       "impaired": {
-        "p50_feedback_us": 108879,
-        "p95_feedback_us": 172441,
-        "p99_feedback_us": 217628
+        "p50_feedback_us": 81182,
+        "p95_feedback_us": 101719,
+        "p99_feedback_us": 131184
+      },
+      "qemu_aarch64_replay": {
+        "turns": 7195,
+        "digest": 1663609715,
+        "shots": 14274,
+        "hits": 11389,
+        "kills": 3731
       }
+    }
+  ],
+  "previous_transport_match": {
+    "seconds": 120,
+    "buffer_ticks": 2,
+    "regular_p50_us": 41523,
+    "regular_p95_us": 55807,
+    "regular_p99_us": 112792,
+    "impaired_p95_us": 106527,
+    "all_corrections": 9629,
+    "all_received_snapshots": 114017,
+    "trimmed": 771,
+    "skipped_clock_ticks": 11,
+    "server_inputs": 113156,
+    "turns": 7190,
+    "digest": 396942825,
+    "verified_replay_bytes": 1912974
+  },
+  "input_buffer_trials": [
+    {
+      "seconds": 30,
+      "buffer_ticks": 7,
+      "regular_p50_us": 42171,
+      "regular_p95_us": 68189,
+      "regular_p99_us": 76643,
+      "impaired_p95_us": 136023,
+      "all_corrections": 2278,
+      "all_received_snapshots": 28538,
+      "trimmed": 0,
+      "skipped_clock_ticks": 0,
+      "server_inputs": 28366,
+      "turns": 1802,
+      "digest": 4242304583,
+      "verified_replay_bytes": 479668
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 1,
+      "regular_p50_us": 27782,
+      "regular_p95_us": 34647,
+      "regular_p99_us": 38879,
+      "impaired_p95_us": 88463,
+      "all_corrections": 1287,
+      "all_received_snapshots": 28524,
+      "trimmed": 90,
+      "skipped_clock_ticks": 1,
+      "server_inputs": 28442,
+      "turns": 1802,
+      "digest": 1047875194,
+      "verified_replay_bytes": 479584
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 0,
+      "regular_p50_us": 15316,
+      "regular_p95_us": 54946,
+      "regular_p99_us": 194750,
+      "impaired_p95_us": 105973,
+      "all_corrections": 4478,
+      "all_received_snapshots": 28519,
+      "trimmed": 2121,
+      "skipped_clock_ticks": 3,
+      "server_inputs": 28264,
+      "turns": 1802,
+      "digest": 3661237062,
+      "verified_replay_bytes": 479710
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 2,
+      "regular_p50_us": 41738,
+      "regular_p95_us": 56992,
+      "regular_p99_us": 99596,
+      "impaired_p95_us": 109237,
+      "all_corrections": 2500,
+      "all_received_snapshots": 28493,
+      "trimmed": 261,
+      "skipped_clock_ticks": 3,
+      "server_inputs": 28288,
+      "turns": 1801,
+      "digest": 200236573,
+      "verified_replay_bytes": 479290
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 2,
+      "regular_p50_us": 42705,
+      "regular_p95_us": 50185,
+      "regular_p99_us": 58333,
+      "impaired_p95_us": 101354,
+      "all_corrections": 2070,
+      "all_received_snapshots": 28527,
+      "trimmed": 63,
+      "skipped_clock_ticks": 1,
+      "server_inputs": 28433,
+      "turns": 1801,
+      "digest": 2583809845,
+      "verified_replay_bytes": 479444
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 0,
+      "regular_p50_us": 14368,
+      "regular_p95_us": 97686,
+      "regular_p99_us": 224700,
+      "impaired_p95_us": 135597,
+      "all_corrections": 4736,
+      "all_received_snapshots": 28370,
+      "trimmed": 2149,
+      "skipped_clock_ticks": 11,
+      "server_inputs": 27934,
+      "turns": 1794,
+      "digest": 4163567293,
+      "verified_replay_bytes": 477582
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 1,
+      "regular_p50_us": 29095,
+      "regular_p95_us": 41360,
+      "regular_p99_us": 66588,
+      "impaired_p95_us": 97340,
+      "all_corrections": 2201,
+      "all_received_snapshots": 28431,
+      "trimmed": 292,
+      "skipped_clock_ticks": 5,
+      "server_inputs": 27984,
+      "turns": 1797,
+      "digest": 1707633128,
+      "verified_replay_bytes": 478282
+    },
+    {
+      "seconds": 30,
+      "buffer_ticks": 7,
+      "regular_p50_us": 61645,
+      "regular_p95_us": 91163,
+      "regular_p99_us": 106988,
+      "impaired_p95_us": 133584,
+      "all_corrections": 2787,
+      "all_received_snapshots": 28501,
+      "trimmed": 0,
+      "skipped_clock_ticks": 2,
+      "server_inputs": 28286,
+      "turns": 1803,
+      "digest": 2527601290,
+      "verified_replay_bytes": 479696
+    }
+  ],
+  "custom_link_matches": [
+    {
+      "game": "fps",
+      "seconds": 30,
+      "players": 16,
+      "network": {
+        "jitter_ms": 5,
+        "loss_percent": 2.0,
+        "players": 16,
+        "rtt_ms": 80,
+        "traffic": [
+          {
+            "down": 1787,
+            "down_lost": 43,
+            "up": 1764,
+            "up_lost": 27
+          },
+          {
+            "down": 1793,
+            "down_lost": 40,
+            "up": 1775,
+            "up_lost": 50
+          },
+          {
+            "down": 1792,
+            "down_lost": 37,
+            "up": 1774,
+            "up_lost": 31
+          },
+          {
+            "down": 1795,
+            "down_lost": 38,
+            "up": 1761,
+            "up_lost": 39
+          },
+          {
+            "down": 1793,
+            "down_lost": 29,
+            "up": 1776,
+            "up_lost": 33
+          },
+          {
+            "down": 1794,
+            "down_lost": 21,
+            "up": 1760,
+            "up_lost": 31
+          },
+          {
+            "down": 1793,
+            "down_lost": 36,
+            "up": 1759,
+            "up_lost": 53
+          },
+          {
+            "down": 1793,
+            "down_lost": 37,
+            "up": 1779,
+            "up_lost": 49
+          },
+          {
+            "down": 1795,
+            "down_lost": 40,
+            "up": 1761,
+            "up_lost": 33
+          },
+          {
+            "down": 1794,
+            "down_lost": 45,
+            "up": 1760,
+            "up_lost": 30
+          },
+          {
+            "down": 1793,
+            "down_lost": 32,
+            "up": 1777,
+            "up_lost": 34
+          },
+          {
+            "down": 1792,
+            "down_lost": 44,
+            "up": 1778,
+            "up_lost": 31
+          },
+          {
+            "down": 1794,
+            "down_lost": 41,
+            "up": 1764,
+            "up_lost": 33
+          },
+          {
+            "down": 1795,
+            "down_lost": 32,
+            "up": 1761,
+            "up_lost": 42
+          },
+          {
+            "down": 1795,
+            "down_lost": 36,
+            "up": 1760,
+            "up_lost": 36
+          },
+          {
+            "down": 1793,
+            "down_lost": 27,
+            "up": 1760,
+            "up_lost": 30
+          }
+        ]
+      },
+      "verified_replay_bytes": 477288,
+      "total_eligible": 56960,
+      "dropped": 1160,
+      "server": {
+        "buffer_ticks": 2,
+        "bytes": 6393912,
+        "bytes_in": 2096316,
+        "bytes_out": 7435128,
+        "deltas": 27948,
+        "digest": 575858093,
+        "encoded": 28661,
+        "full": 713,
+        "hidden": 43899,
+        "hits": 2011,
+        "inputs": 27466,
+        "invalid": 0,
+        "joins": 17,
+        "kills": 657,
+        "late_us": 65643,
+        "limited": 0,
+        "max_rewind": 12,
+        "max_step_us": 10969,
+        "over_budget": 0,
+        "p50_step_us": 284,
+        "p95_step_us": 1628,
+        "p99_step_us": 2848,
+        "raw_bytes": 19030904,
+        "recorded_turns": 1792,
+        "recording_bytes": 477288,
+        "retries": 14,
+        "send_errors": 0,
+        "shots": 3304,
+        "skipped": 3,
+        "snapshot_hz": 60,
+        "trimmed": 416,
+        "turns": 1792,
+        "unavailable_views": 30,
+        "window": 1792
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 8.33,
+            "peak_kib": 37444
+          },
+          {
+            "cpu_seconds": 8.62,
+            "peak_kib": 37476
+          },
+          {
+            "cpu_seconds": 8.94,
+            "peak_kib": 36628
+          },
+          {
+            "cpu_seconds": 8.15,
+            "peak_kib": 36520
+          }
+        ],
+        "server": {
+          "cpu_seconds": 2.58,
+          "peak_kib": 17544
+        }
+      },
+      "gateway_counters": {
+        "admitted": 16,
+        "received": 31451,
+        "sent": 32519,
+        "workers": 4
+      },
+      "p95_feedback_us": [
+        165827,
+        159482,
+        153980,
+        162854,
+        162557,
+        159335,
+        158916,
+        151730,
+        166684,
+        164428,
+        154196,
+        155851,
+        166408,
+        167997,
+        159239,
+        154331
+      ]
+    },
+    {
+      "game": "rts",
+      "seconds": 30,
+      "players": 8,
+      "network": {
+        "jitter_ms": 10,
+        "loss_percent": 1.0,
+        "players": 8,
+        "rtt_ms": 120,
+        "traffic": [
+          {
+            "down": 1076,
+            "down_lost": 11,
+            "up": 1066,
+            "up_lost": 8
+          },
+          {
+            "down": 986,
+            "down_lost": 11,
+            "up": 979,
+            "up_lost": 12
+          },
+          {
+            "down": 987,
+            "down_lost": 6,
+            "up": 985,
+            "up_lost": 10
+          },
+          {
+            "down": 993,
+            "down_lost": 7,
+            "up": 987,
+            "up_lost": 9
+          },
+          {
+            "down": 991,
+            "down_lost": 5,
+            "up": 989,
+            "up_lost": 10
+          },
+          {
+            "down": 975,
+            "down_lost": 10,
+            "up": 970,
+            "up_lost": 12
+          },
+          {
+            "down": 1002,
+            "down_lost": 14,
+            "up": 991,
+            "up_lost": 10
+          },
+          {
+            "down": 1018,
+            "down_lost": 9,
+            "up": 1018,
+            "up_lost": 12
+          }
+        ]
+      },
+      "verified_replay_bytes": 60823,
+      "total_eligible": 16013,
+      "dropped": 156,
+      "server": {
+        "bytes_in": 357610,
+        "bytes_out": 893157,
+        "checkpoints": 10,
+        "deferred": 142,
+        "digest": 1196458276,
+        "joins": 9,
+        "late": 119,
+        "late_us": 130753,
+        "limited": 0,
+        "max_step_us": 51103,
+        "moves": 4117224,
+        "noops": 2527,
+        "orders": 2257,
+        "over_budget": 1,
+        "p50_step_us": 10002,
+        "p95_step_us": 23668,
+        "p99_step_us": 31097,
+        "recorded_turns": 598,
+        "recording_bytes": 60823,
+        "rejected": 11,
+        "retries": 355,
+        "send_errors": 0,
+        "skipped": 0,
+        "turns": 598,
+        "units": 8192,
+        "window": 598
+      },
+      "resources": {
+        "gateways": [
+          {
+            "cpu_seconds": 5.24,
+            "peak_kib": 36640
+          },
+          {
+            "cpu_seconds": 4.93,
+            "peak_kib": 36548
+          }
+        ],
+        "server": {
+          "cpu_seconds": 7.16,
+          "peak_kib": 20348
+        }
+      },
+      "gateway_counters": {
+        "admitted": 8,
+        "received": 9758,
+        "sent": 9907,
+        "workers": 2
+      },
+      "applied_orders": [
+        266,
+        286,
+        290,
+        272,
+        289,
+        279,
+        286,
+        289
+      ]
     }
   ]
 }

@@ -5,11 +5,12 @@
 ## Play a complete match
 
 ```sh
-./games.sh rts --players 4 --units 2048 --impaired --record build/battle.gsr
-./build/rts --output-limit 16777216 --allow-files "$PWD/build" -- replay "$PWD/build/battle.gsr"
+mkdir -p build/replays
+./games.sh rts --players 4 --units 2048 --impaired --record build/replays/battle.gsr
+./build/rts --output-limit 16777216 --allow-files "$PWD/build/replays" -- replay "$PWD/build/replays/battle.gsr"
 ```
 
-The runner launches four separate Goose clients. The first client deliberately corrupts its own score and later reconnects. The relay drops an order, a checkpoint fragment, a turn, an acknowledgment and the original disconnect. Each client must agree with the recorded hash **at its last verified turn**. The runner also re-simulates the whole recording and compares it with the server. Use a new filename for each recording.
+The runner launches four separate Goose clients. The first client deliberately corrupts its own score and later reconnects. The relay drops an order, a checkpoint fragment, a turn, an acknowledgment and the original disconnect. Each client must agree with the recorded hash **at its last verified turn**. The runner also re-simulates the whole recording, compares it with the server and checks that every seat got orders into the simulation. Use a new filename for each recording.
 
 For independent terminals, start a server, join from each client, then press Ctrl+C in the server terminal. File access is optional.
 

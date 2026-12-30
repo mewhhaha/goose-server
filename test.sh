@@ -24,6 +24,7 @@ fi
 timeout 45 python3 -B -Werror tests/samples.py
 timeout 90 python3 -B -Werror tests/integration.py
 timeout 30 python3 -B -Werror tests/match.py
+timeout 10 python3 -B -Werror tests/links.py
 # Run a late-joining, reconnecting client on a lossy link. Keep emulated
 # map work below the 50 ms simulation budget on slower CI workers.
 units=2048

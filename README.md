@@ -26,8 +26,17 @@ On Linux x86-64, use Bash, curl, tar, gzip and GNU coreutils. The first build do
 Start a complete headless match with Python 3.10+ and the standard library. The runner builds both games, launches separate compiled players, exercises reconnection and verifies an entire replay. Add `--impaired` to delay and drop packets on one connection. Use a fresh recording filename.
 
 ```sh
-./games.sh rts --players 4 --units 2048 --impaired
-./games.sh fps --players 4 --seconds 10 --snapshot-hz 60 --record build/round.gsr
+./games.sh rts --players 4 --units 2048 --impaired --summary
+./games.sh fps --players 4 --seconds 10 --snapshot-hz 60 --record build/round.gsr --summary
+```
+
+The summary compares the slowest steps with the tick budget, reports FPS input confirmation or RTS orders, and verifies the replay. Omit `--summary` for JSON with per-player counters. Add `--secure` to include QUIC. For a faster FPS response, [tune the input queue](docs/fps.md#keep-input-latency-from-building-up) and compare corrections under packet loss.
+
+To compare nearby and distant players, [simulate a link](docs/performance.md#simulate-a-link) for half the room. This adds 80 ms round trip, varies each direction by up to 5 ms and drops 2% of game data and acknowledgments on average.
+
+```sh
+./games.sh fps --players 8 --seconds 15 --no-recovery --snapshot-hz 60 --summary \
+  --link-players 4 --rtt-ms 80 --jitter-ms 5 --loss-percent 2
 ```
 
 For separate server and client processes, build either example. In the first terminal run `./build.sh examples/fps.goose` and `./build/fps -- serve 7777`. In other terminals run `./build/fps -- join 7777 30`. The [RTS](docs/rts.md) and [FPS](docs/fps.md) guides show how to use your own controls and rules. The example player and unit counts are configuration limits. [Measure](docs/performance.md) your own map and hardware before choosing a room size.
@@ -95,6 +104,8 @@ Keep your code in a separate project if you prefer. Run `/path/to/goose-server/b
 
 ## Verify and measure
 
+In [two-minute encrypted matches](docs/performance.md#full-encrypted-matches) on one shared four-CPU VM, p99 server step time was 20.16 ms for 8,192 RTS units and 2.49 ms for 16 FPS players. Both matches had six over-budget steps. FPS also skipped eight clock ticks. Use these as starting points for testing your game's worst cases.
+
 ```sh
 ./test.sh
 OPT=-O0 ./test.sh
@@ -113,4 +124,4 @@ The tests and benchmark runner also use Python 3.10+ and its standard library. T
 | [Encrypted transport](docs/secure.md) | Configure QUIC, provision players, rotate credentials and test full matches |
 | [Wire protocol v1](docs/protocol.md) | Implement a client in another language, including handshake, packet formats, and retry rules |
 | [Deployment and security](docs/operations.md) | Toolchain, ARM64, trusted networking, resource limits, shutdown, and monitoring |
-| [Performance](docs/performance.md) | How to run and interpret the loopback benchmark |
+| [Performance](docs/performance.md) | Measure feedback, simulate slow links and tune snapshot rates, input queues and gateways |

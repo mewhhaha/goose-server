@@ -15,6 +15,7 @@ const GAME: u32 = 0x31535046;
 const PLAYERS: i64 = 16;
 const HZ: i64 = 60;
 const SNAPSHOTS: i64 = 20;
+const BUFFER_TICKS: i64 = 2;
 const REWIND: i64 = 12;
 const INTERVAL: i64 = 8;
 const HEADER: i64 = 24;
@@ -293,6 +294,7 @@ struct Receipt {
 struct Peer {
     queue: inputs::Queue = inputs::Queue {},
     arrivals: Receipt[inputs::CAPACITY] = [Receipt {}; inputs::CAPACITY],
+    held_life: u32 = 0,
     fresh: bool = false,
     resume: bool = false,
 }
@@ -321,6 +323,16 @@ fn receive(peer: Peer&, data: const u8[:], view: i64, cache: const delta::Cache&
         stamp = Receipt { true, entry.sequence, view - min(older, inputs::COPIES - 1), life };
     }
     return true;
+}
+
+// A button held by the previous actor cannot turn a new press into
+// redundant movement. Trim only before the normal once-per-tick advance.
+fn trim(peer: Peer&, life: u32, target: i64) -> i64 {
+    if peer.held_life != life {
+        peer.queue.last.fire = false;
+        peer.queue.last.jump = false;
+    }
+    return inputs::trim(peer.queue, target);
 }
 
 fn advance(
@@ -359,6 +371,11 @@ fn advance(
             rewind = -1;
         }
     }
+    // Compare future edges against the action we actually admitted.
+    // A suppressed press must not hide the next valid one.
+    peer.held_life = life;
+    q.last.fire = m.fire;
+    q.last.jump = m.jump;
     command(
         t,
         i,

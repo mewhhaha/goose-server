@@ -54,5 +54,6 @@ jobs:
           ./secure/setup.sh
           ./secure/test.sh
           ./secure/games.sh
-          python3 -B -Werror tests/games.py fps --secure --impaired --shared-world --snapshot-hz 60
-          python3 -B -Werror tests/games.py both --secure --gateways 2 --seconds 10 --outage
+          python3 -B -Werror tests/games.py fps --secure --impaired --shared-world --snapshot-hz 60 --buffer-ticks 1
+          python3 -B -Werror tests/games.py both --secure --gateways 2 --seconds 10 --outage --summary
+          python3 -B -Werror tests/games.py both --secure --players 4 --seconds 10 --link-players 2 --rtt-ms 80 --jitter-ms 5 --loss-percent 2 --summary

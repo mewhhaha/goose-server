@@ -5,8 +5,9 @@
 ## Run it
 
 ```sh
-./games.sh fps --players 4 --impaired --record build/round.gsr
-./build/fps --output-limit 16777216 --allow-files "$PWD/build" -- replay "$PWD/build/round.gsr"
+mkdir -p build/replays
+./games.sh fps --players 4 --impaired --record build/replays/round.gsr
+./build/fps --output-limit 16777216 --allow-files "$PWD/build/replays" -- replay "$PWD/build/replays/round.gsr"
 ```
 
 The first bot loses a delta baseline, requests a full frame and reconnects. A relay delays both directions, drops consecutive inputs, and drops, duplicates and reorders snapshots. The runner verifies the replay against the final tick, digest, shot count, hit count and kills. Use a new output file each time. For a sustained local workload, try `./games.sh fps --players 16 --seconds 60 --isolate --no-recovery`.
@@ -32,6 +33,28 @@ A bare port uses loopback. Use the [QUIC gateway](secure.md) for remote traffic.
 The server sends the chosen rate as a four-byte ordered settings message after the resume credential (`GF`, version 1, rate u8). Both ends use the same rate when estimating what remote bodies the player saw. The client's base interpolation buffer is two snapshot periods, so 20 Hz starts at 100 ms and 60 Hz starts near 33 ms. Jitter adds to that buffer. Local movement prediction runs every simulation step either way.
 
 Higher rates cost bandwidth and CPU. At 60 Hz, even full frames here need about 43,200 game bytes per second per viewer before control traffic and encryption. Check actual `bytes_out`, `limited`, `p95_feedback_us` and `over_budget` on your network. Tune the queue, snapshot rate and rewind cap together.
+
+## Keep input latency from building up
+
+After a delay, a burst of old moves can leave the server several inputs behind. A queue that receives and plays one move per tick will keep that backlog. The FPS server can retire excess movement before simulating the next input. Its **default target is two queued ticks** after consumption, about 33 ms at 60 Hz. It waits up to two ticks on startup for redundant copies. It does not keep pausing the game to fill the queue.
+
+For a low-latency room, try one tick and compare `p95_feedback_us`, `trimmed` and client `corrected` counts under the same conditions. The [encrypted trials](performance.md#tuning-the-fps-input-queue) show how latency and corrections changed for four queue targets.
+
+```sh
+./games.sh fps --players 4 --snapshot-hz 60 --buffer-ticks 1 --impaired
+./build/fps -- serve --snapshot-hz 60 --buffer-ticks 1 7777
+```
+
+| Target | Behavior |
+| --- | --- |
+| 0 | Start immediately. Favor the freshest available movement. Expect more corrections under jitter. |
+| 1–2 | Leave space for a late input to be recovered from the next one or two packets. |
+| 3–6 | Tolerate a longer backlog before retiring movement. Startup delay still caps at two ticks. |
+| 7 | Disable trimming. The eight-slot queue still discards stale backlog on overflow or a long gap. |
+
+Call `inputs::trim(queue, target)` immediately before `inputs::consume(queue)` on the authority. Trimming stops at a jump or fire transition, a missing input or the move just before a hole. Preserving these events can temporarily exceed the target. An intermediate direction or held aim may be retired. Each tick still simulates at most one move, and only consumption advances the confirmation. The [example](../examples/shooter.goose) also clears held buttons across lives and accounts for presses that validation suppressed.
+
+Use the ordered channel for actions that must arrive even during an extended outage. A redundant input stream can still lose an entire tap when every copy is dropped. Keep server-side rate limits and authorization on both paths.
 
 ## Predict movement locally
 
@@ -74,7 +97,7 @@ The reference client retains 128 predictions. On overflow it counts a reset, dro
 | Stage | Contract |
 | --- | --- |
 | Receive | One `inputs::Queue` per connection. `inputs::receive` validates the whole packet before changing any slot. Repeated copies cannot replace the first buffered command. |
-| Consume | Call `inputs::consume` exactly once per simulation tick. The eight-slot queue waits up to two ticks initially. Missing input briefly holds movement, releases fire and jump, then stops. Large gaps discard stale backlog. An input burst cannot buy extra steps. |
+| Consume | Optionally [trim queued movement](#keep-input-latency-from-building-up), then call `inputs::consume` exactly once per simulation tick. Missing input briefly holds movement, releases fire and jump, then stops. Large gaps discard stale backlog. An input burst cannot buy extra steps. |
 | Move | `fps::step` uses integer millimetres, Z up, a 300 mm half-width, 1,800 mm height and 1,600 mm eye height. It sweeps against static boxes, slides and checks support before jumping. A clear floor is at Z = 0. Player bodies in this sample do not push each other. |
 | Rewind | Stamp the first copy of each input with `game.view_tick(player, 12, rate)`. Include server queue delay and the age of a redundant copy. Clamp the final age to **12 ticks (200 ms)**. Ignore client clocks and claimed hit positions. Translate through a ring of transport ticks and simulation turns. A shot aimed at a skipped tick has no authoritative pose and is suppressed, counted in `unavailable_views`. |
 | Trace | `lag::trace` casts from the server eye towards the submitted direction. Require the exact historical frame and matching nonzero life IDs for shooter and targets. Exclude the shooter. The nearest body within 30 m wins unless a wall is at least as close. |

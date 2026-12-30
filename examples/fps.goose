@@ -10,7 +10,14 @@ import shooter;
 let VERSION: const u8[:] = "range-v1";
 const BASELINES: i64 = 32;
 
-fn serve(where: udp::Address, path: const u8[:], kib: i64, shared: bool, rate: i64) -> i32 {
+fn serve(
+    where: udp::Address,
+    path: const u8[:],
+    kib: i64,
+    shared: bool,
+    rate: i64,
+    buffer: i64
+) -> i32 {
     var world = shooter::World {};
     var trail_slots: history::Sample<lag::Frame>[16] = [history::Sample<lag::Frame> {}; 16];
     var trail = history::track(trail_slots[..]);
@@ -54,6 +61,7 @@ fn serve(where: udp::Address, path: const u8[:], kib: i64, shared: bool, rate: i
     var number: u32 = 0;
     var joins: i64 = 0;
     var received: i64 = 0;
+    var trimmed: i64 = 0;
     var invalid: i64 = 0;
     var full: i64 = 0;
     var compressed: i64 = 0;
@@ -108,6 +116,9 @@ fn serve(where: udp::Address, path: const u8[:], kib: i64, shared: bool, rate: i
                 assert(history::record(turns, tick.number, t.number));
                 for &seat, i in seats {
                     if session::reserved(seat, now) {
+                        if seat.player != 0 {
+                            trimmed += shooter::trim(peers[i], world.actors[i].life, buffer);
+                        }
                         let age = shooter::advance(
                             t,
                             i,
@@ -199,6 +210,10 @@ fn serve(where: udp::Address, path: const u8[:], kib: i64, shared: bool, rate: i
         world.kills,
         " snapshot_hz=",
         rate,
+        " buffer_ticks=",
+        buffer,
+        " trimmed=",
+        trimmed,
         " inputs=",
         received,
         " invalid=",
@@ -497,12 +512,20 @@ fn main() {
     let argv = args();
     if argv.len >= 2 && (argv[1] == "serve" || argv[1] == "serve-public") {
         var index: i64 = 2;
-        var rate = shooter::SNAPSHOTS;
-        if argv.len > index && argv[index] == "--snapshot-hz" {
-            if argv.len < 4 { exit(2); }
-            rate = matchio::number(argv[3], 20, shooter::HZ);
+        var rate: i64 = -1;
+        var buffer: i64 = -1;
+        while index < argv.len {
+            if argv[index] == "--snapshot-hz" {
+                if index + 1 >= argv.len || rate >= 0 { exit(2); }
+                rate = matchio::number(argv[index + 1], 20, shooter::HZ);
+            } else if argv[index] == "--buffer-ticks" {
+                if index + 1 >= argv.len || buffer >= 0 { exit(2); }
+                buffer = matchio::number(argv[index + 1], 0, inputs::CAPACITY - 1);
+            } else { break; }
             index += 2;
         }
+        if rate < 0 { rate = shooter::SNAPSHOTS; }
+        if buffer < 0 { buffer = shooter::BUFFER_TICKS; }
         let count = argv.len - index;
         if count > 3 { exit(2); }
         let address = if count >= 1 {
@@ -512,7 +535,7 @@ fn main() {
         let kib = if count == 3 {
             matchio::number(argv[index + 2], 1, matchio::MAX_KIB)
         } else { matchio::DEFAULT_KIB };
-        exit(serve(address, path, kib, argv[1] == "serve-public", rate));
+        exit(serve(address, path, kib, argv[1] == "serve-public", rate, buffer));
     }
     if argv.len >= 2 &&
         argv[1] == "join" &&
@@ -527,7 +550,9 @@ fn main() {
         exit(join(address, seconds, argv.len == 5));
     }
     if argv.len == 3 && argv[1] == "replay" { exit(playback(argv[2])); }
-    print("fps -- serve [--snapshot-hz 20..60] [endpoint [replay-file [limit-KiB]]]");
+    print(
+        "fps -- serve [--snapshot-hz 20..60] [--buffer-ticks 0..7] [endpoint [replay-file [limit-KiB]]]"
+    );
     print("Use serve-public only to send an unfiltered world to every player.");
     print("fps -- join [endpoint [seconds [recover]]]");
     print("fps -- replay replay-file");

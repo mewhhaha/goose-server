@@ -211,7 +211,112 @@ fn rollover() {
     assert(inputs::consume(q) == command(4) && q.processed == 1);
 }
 
+fn backlog() {
+    var tx = inputs::Sender {};
+    var q = inputs::Queue {};
+    assert(inputs::trim(q, 0) == 0 && q == inputs::Queue {});
+    let walk = inputs::Move { dx: -1, .. };
+    let strafe = inputs::Move { dy: 1, .. };
+    let shot = inputs::Move { fire: true, aim_y: 21, .. };
+    let held = inputs::Move { fire: true, aim_y: 43, .. };
+    let jump = inputs::Move { jump: true, .. };
+    let _ = inputs::push(tx, walk);
+    deliver(tx, q);
+    let unchanged = q;
+    assert(inputs::trim(q, -1) == 0 && q == unchanged);
+    assert(inputs::trim(q, inputs::CAPACITY) == 0 && q == unchanged);
+    assert(inputs::trim(q, 1) == 0 && q.delay == 1);
+    assert(inputs::consume(q) == inputs::Move {} && !q.ready);
+    for _i in 3 {
+        let _ = inputs::push(tx, strafe);
+        deliver(tx, q);
+    }
+    assert(inputs::trim(q, 1) == 2 && !q.ready);
+    assert(inputs::consume(q) == strafe && q.processed == 3 && q.snapshot_ack == 4);
+    assert(inputs::trim(q, 1) == 0 && inputs::consume(q) == strafe && q.processed == 4);
+    assert(inputs::trim(q, 0) == 0 && q.processed == 4);
+
+    // A stop immediately preceding a hole survives a burst. Without
+    // the stop the fallback would keep walking through a missing move.
+    tx = inputs::Sender {};
+    q = inputs::Queue {};
+    let _ = inputs::push(tx, walk);
+    deliver(tx, q);
+    assert(inputs::trim(q, 0) == 0 && inputs::consume(q) == walk);
+    let _ = inputs::push(tx, inputs::Move {});
+    deliver(tx, q);
+    for _i in 4 {
+        let _ = inputs::push(tx, strafe);
+    }
+    deliver(tx, q);
+    assert(inputs::trim(q, 2) == 0 && inputs::consume(q) == inputs::Move {} && q.processed == 2);
+    assert(inputs::trim(q, 2) == 0 && inputs::consume(q) == inputs::Move {} && q.processed == 3);
+
+    // Keep press and release transitions, even across wrap. A held button
+    // can lose an intermediate aim, but the first press keeps its own aim.
+    tx = inputs::Sender { newest: 0xfffffffd, .. };
+    q = inputs::Queue {};
+    let actions: inputs::Move[8] = [walk, shot, held, strafe, jump, walk, walk, strafe];
+    for action in actions {
+        let _ = inputs::push(tx, action);
+        deliver(tx, q);
+    }
+    assert(inputs::trim(q, 0) == 1 && inputs::consume(q) == shot && q.processed == 0xffffffff);
+    assert(inputs::trim(q, 0) == 1 && inputs::consume(q) == strafe && q.processed == 1);
+    assert(inputs::trim(q, 0) == 0 && inputs::consume(q) == jump);
+    assert(inputs::trim(q, 0) == 0 && inputs::consume(q) == walk);
+    assert(inputs::trim(q, 0) == 1 && inputs::consume(q) == strafe && q.processed == 5);
+
+    // Known holes still release buttons and do not invent confirmations.
+    for _i in 4 { let _ = inputs::push(tx, shot); }
+    deliver(tx, q);
+    assert(inputs::trim(q, 0) == 0 && !inputs::consume(q).fire && q.processed == 6);
+    assert(inputs::trim(q, 0) == 0 && inputs::consume(q) == shot && q.processed == 7);
+}
+
+// A burst has five input ticks, each with four button combinations.
+// Check every pattern, comparing the original edge sequence to playout.
+fn button_patterns() {
+    for pattern in 1024 {
+        var tx = inputs::Sender {};
+        var original = inputs::Queue {};
+        for i in 5 {
+            let bits = (pattern >> (i * 2)) & 3;
+            let m = inputs::Move {
+                fire: bits & 1 != 0,
+                jump: bits & 2 != 0,
+                aim_y: i + 1,
+                ..
+            };
+            let _ = inputs::push(tx, m);
+            deliver(tx, original);
+        }
+        for target in [0, 1, 2, 7] {
+            var q = original;
+            var previous: i64 = 0;
+            var played: i64 = 0;
+            for _step in 5 {
+                let skipped = inputs::trim(q, target);
+                assert(inputs::trim(q, target) == 0 && q.processed == played);
+                for i in skipped {
+                    let bits = (pattern >> ((played + i) * 2)) & 3;
+                    assert(bits == previous);
+                }
+                let m = inputs::consume(q);
+                played += skipped + 1;
+                previous = (pattern >> ((played - 1) * 2)) & 3;
+                assert(m.aim_y == played && q.processed == played);
+                assert(m.fire == (previous & 1 != 0) && m.jump == (previous & 2 != 0));
+                if played == 5 { break; }
+            }
+            assert(played == 5 && q.newest == q.processed);
+        }
+    }
+}
+
 fn main() {
+    button_patterns();
+    backlog();
     movement();
     packets();
     redundancy();

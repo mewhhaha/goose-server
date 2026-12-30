@@ -16,19 +16,21 @@ import tempfile
 import threading
 from time import monotonic
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from aioquic.asyncio import connect
-from aioquic.quic.connection import QuicConnection
+from qh3.asyncio import connect
+from qh3.quic.events import PingAcknowledged
 
-from relay import Budget, Link, LOOPBACK, MAX_QUEUED, MTU, configuration
+from relay import (
+    Budget, Link, LOOPBACK, MAX_OUTSTANDING, MAX_QUEUED, MTU, UDP_SIZE, configuration,
+)
 
 
 HERE = Path(__file__).resolve().parent
 RUN = HERE / "run.sh"
 sys.path.insert(0, str(HERE.parent / "tests"))
 from integration import (  # noqa: E402
-    BUILD, BYE, CHALLENGE, Frame, HELLO, JOIN, Peer, QUIT, SHUTDOWN, UPDATE, WELCOME,
+    BUILD, BYE, CHALLENGE, Frame, HELLO, JOIN, Peer, PING, QUIT, SHUTDOWN, UPDATE, WELCOME,
     program,
 )
 
@@ -188,6 +190,38 @@ class SecureTransport(Harness):
             sink.recvfrom(65535)  # Wait for the first Initial before SIGTERM.
             self.finish(p)
 
+    def test_delayed_replies_do_not_cross_a_reconnect(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as game:
+            game.bind((LOOPBACK, 0))
+            game.settimeout(3)
+            _, gateway = self.gateway(game.getsockname()[1])
+            _, local = self.client(gateway)
+            client = self.peer(local)
+            retired = Frame(PING, 200, secrets.token_bytes(16), 10)
+            # Reuse a single socket, as a client behind a UDP relay would.
+            for nonce in (111, 222):
+                client.player, client.token = 0, bytes(16)
+                client.send(HELLO, nonce)
+                _, source = game.recvfrom(65535)
+                client.token = secrets.token_bytes(16)
+                challenge = client.frame(CHALLENGE, nonce)
+                game.sendto(retired.encode(), source)
+                game.sendto(client.frame(CHALLENGE, nonce - 1).encode(), source)
+                game.sendto(challenge.encode(), source)
+                self.assertEqual(client.read(), challenge)
+                client.send(JOIN, nonce, b"play")
+                self.assertEqual(game.recvfrom(65535)[1], source)
+                game.sendto(Frame(WELCOME, retired.player, retired.token, 60).encode(), source)
+                client.player = nonce
+                welcome = client.frame(WELCOME, 60)
+                game.sendto(welcome.encode(), source)
+                self.assertEqual(client.read(), welcome)
+                game.sendto(retired.encode(), source)
+                current = client.frame(UPDATE, 1, b"current")
+                game.sendto(current.encode(), source)
+                self.assertEqual(client.read(), current)
+                retired = client.frame(PING, 10)
+
     def test_silent_client_replacement_keeps_gateway_port(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as game:
             game.bind((LOOPBACK, 0))
@@ -289,9 +323,10 @@ class SecureTransport(Harness):
         async def unadmitted(port):
             config = configuration(client=True)
             config.verify_mode = ssl.CERT_REQUIRED
+            config.server_name = LOOPBACK
             config.load_verify_locations(cafile=str(self.keys / "ca.pem"))
             async with connect(LOOPBACK, port, configuration=config) as link:
-                link.quic_connection.send_datagram_frame(Frame(HELLO, sequence=5).encode())
+                link._quic.send_datagram_frame(Frame(HELLO, sequence=5).encode())
                 link.transmit()
                 await asyncio.wait_for(link.wait_closed(), 3)
 
@@ -301,6 +336,32 @@ class SecureTransport(Harness):
             sink.sendto(Frame(HELLO, sequence=4).encode(), (LOOPBACK, port))
             asyncio.run(unadmitted(port))
             self.assertFalse(select.select([sink], [], [], 0.05)[0])
+
+    def test_inadequate_datagram_capacity_is_rejected(self):
+        async def small_peer(port):
+            config = configuration(client=True)
+            config.server_name = LOOPBACK
+            config.verify_mode = ssl.CERT_REQUIRED
+            config.load_verify_locations(cafile=str(self.keys / "ca.pem"))
+            config.max_datagram_frame_size = 512
+            token = (self.keys / "clients" / "1.token").read_bytes()
+            async with connect(LOOPBACK, port, configuration=config) as link:
+                link._quic.send_stream_data(0, token, end_stream=True)
+                link.transmit()
+                await asyncio.wait_for(link.wait_closed(), 4)
+                self.assertNotEqual(link._quic._close_event.error_code, 0)
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink:
+            sink.bind((LOOPBACK, 0))
+            _, port = self.gateway(sink.getsockname()[1])
+            asyncio.run(small_peer(port))
+            self.assertFalse(select.select([sink], [], [], 0.05)[0])
+            # Rejected setup releases its grant immediately.
+            self.client(port)
+
+    def test_mismatched_certificate_and_key(self):
+        self.rejected("gateway", "--port", "0", "--cert", self.keys / "server.pem",
+                      "--key", self.other / "server.key", "--clients", self.keys / "clients")
 
     def test_oversize_is_dropped_without_truncating(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink:
@@ -341,25 +402,76 @@ class SecureTransport(Harness):
 
     def test_quic_pending_datagrams_are_bounded(self):
         async def stalled():
-            quic = QuicConnection(configuration=configuration(client=True))
+            core = Mock(active_path=(0, None, None, 0, 0, UDP_SIZE),
+                        congestion_window=16384, bytes_in_flight=0, state="connected")
+            quic = Mock(_core=core, _close_event=None)
             link = Link(quic)
             link.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             link.sock.bind((LOOPBACK, 0))
             link.sock.setblocking(False)
             try:
-                # Keep the real aioquic send queue, but never drain it.
+                # The native sender accepts input but reports no progress.
                 with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as local,
-                      patch.object(quic, "get_datagram_frame_capacity", return_value=MTU),
                       patch.object(link, "transmit")):
                     for _ in range(MAX_QUEUED + 1):
                         local.sendto(b"input", link.sock.getsockname())
                         link.from_game()
-                    self.assertEqual(len(quic._datagrams_pending), MAX_QUEUED)
+                    self.assertEqual(quic.send_datagram_frame.call_count, MAX_QUEUED)
                     self.assertEqual(link.stats["dropped"], 1)
+                    self.assertEqual(len(link.stalls), MAX_QUEUED)
+                    for uid in (4, 1, 4, MAX_OUTSTANDING + 1):
+                        link.quic_event_received(PingAcknowledged(uid))
+                    self.assertEqual(link.acked, 4)
+                    self.assertEqual(len(link.stalls), MAX_QUEUED - 4)
+                    self.assertTrue(link.forward(b"next"))
             finally:
                 link.release()
 
         asyncio.run(stalled())
+
+    def test_congestion_control_and_lost_transport_markers(self):
+        async def exercise():
+            core = Mock(active_path=(0, None, None, 0, 0, UDP_SIZE),
+                        congestion_window=16384, bytes_in_flight=16000, state="connected")
+            quic = Mock(_core=core, _close_event=None)
+            link = Link(quic)
+
+            def flushed():
+                total = core.active_path[3] + 30
+                core.active_path = (0, None, None, total, 0, UDP_SIZE)
+
+            try:
+                with patch.object(link, "transmit", side_effect=flushed):
+                    self.assertFalse(link.forward(b"blocked by congestion"))
+                    core.bytes_in_flight = 0
+                    core.active_path = (0, None, None, 0, 0, UDP_SIZE - 1)
+                    self.assertFalse(link.forward(b"insufficient path capacity"))
+                    quic.send_datagram_frame.assert_not_called()
+                    flushed()
+                    for _ in range(MAX_OUTSTANDING):
+                        self.assertTrue(link.forward(b"data"))
+                    self.assertFalse(link.forward(b"no credit"))
+                    self.assertEqual(link.probes, 1)
+                    self.assertFalse(link.forward(b"still waiting"))
+                    self.assertEqual(link.probes, 1)
+                    self.assertFalse(link.stalls)
+                    self.assertEqual(link.submitted, MAX_OUTSTANDING)
+                    link.quic_event_received(PingAcknowledged(link.submitted))
+                    self.assertEqual(link.probes, 0)
+                    self.assertTrue(link.forward(b"credit returned"))
+            finally:
+                link.release()
+
+        asyncio.run(exercise())
+
+    def test_client_drain_has_a_deadline(self):
+        async def shutdown():
+            link = Link(Mock(_core=None, _close_event=None))
+            with patch.object(link, "transmit"):
+                link.close()
+                await asyncio.wait_for(link.wait_closed(), 2)
+
+        asyncio.run(shutdown())
 
 
 class SecureGames(Harness):

@@ -9,11 +9,20 @@ case ${1:-both} in
 esac
 for arg in "$@"; do
     if [[ $arg == --help || $arg == -h ]]; then exec python3 -B "$here/tests/games.py" --help; fi
-    if [[ $arg == --secure && ! -x ${BUILD_DIR:-"$here/build"}/secure-venv/bin/python ]]; then
-        "$here/secure/setup.sh" >&2
+    if [[ $arg == --secure ]]; then
+        "$here/secure/setup.sh" --if-needed >&2
     fi
 done
-"$here/build.sh" "$here/examples/rts.goose" "$here/examples/fps.goose" >&2
+# Standalone game archives ship the same runner with prebuilt executables.
+if [[ -f "$here/build.sh" ]]; then
+    "$here/build.sh" "$here/examples/rts.goose" "$here/examples/fps.goose" >&2
+else
+    out=${BUILD_DIR:-"$here/build"}
+    if [[ ! -x "$out/rts" || ! -x "$out/fps" ]]; then
+        echo "Missing rts or fps executable in $out" >&2
+        exit 1
+    fi
+fi
 if [[ ${BACKEND:-x64} == aarch64 && $(uname -m) != aarch64 ]]; then
     export RUNNER=${RUNNER:-qemu-aarch64}
 fi

@@ -214,3 +214,33 @@ fn consume(q: Queue&) -> Move {
     }
     return fallback;
 }
+
+// Optionally retire excess queued movement before consuming the next tick.
+// Preserve button transitions, including a one-tick fire or jump. This is a
+// target backlog, not a hard deadline. Older changes to direction or held
+// aim can be missed. Never perform extra simulation steps to drain a queue.
+fn trim(q: Queue&, target: i64) -> i64 {
+    if !q.received || target < 0 || target >= CAPACITY { return 0; }
+    var ahead: i64 = q.newest - q.next;
+    if ahead >= CAPACITY { return 0; }
+    q.delay = min(q.delay, max(0, target - ahead));
+    let held = q.ready && q.missing == 0;
+    var n: i64 = 0;
+    while ahead > target {
+        let entry .= q.slots[q.next % CAPACITY];
+        // A missing successor must fall back to the last actual move.
+        // Never skip an explicit stop just before a hole.
+        let next .= q.slots[(q.next + 1) % CAPACITY];
+        if !next.used ||
+            next.sequence != q.next + 1 ||
+            !entry.used ||
+            entry.sequence != q.next ||
+            entry.move.fire != (held && q.last.fire) ||
+            entry.move.jump != (held && q.last.jump) { break; }
+        entry.used = false;
+        q.next++;
+        n++;
+        ahead--;
+    }
+    return n;
+}

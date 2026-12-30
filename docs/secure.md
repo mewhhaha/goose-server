@@ -1,6 +1,6 @@
 # Encrypted game traffic
 
-Run a client tunnel on each player's machine and one gateway beside a Goose server. Both use [aioquic](https://github.com/aiortc/aioquic) for QUIC DATAGRAM and TLS 1.3. Existing Goose games keep their wire format, build tools and sockets.
+Run a client tunnel on each player's machine and one gateway beside a Goose server. Both use [qh3](https://github.com/jawah/qh3) for QUIC DATAGRAM and TLS 1.3. Its Python wheel includes a native Rust transport. Existing Goose games keep their wire format, build tools and sockets.
 
 ```text
 Goose client  ── local UDP ──>  client tunnel
@@ -12,7 +12,7 @@ Goose server  <── local UDP ──  gateway
 
 ## Try it locally
 
-Use Linux with CPython 3.11 or newer, `venv` and pip. From the repository root, build the existing Goose example, install the optional adapter in `build/secure-venv` and generate a temporary local identity.
+Use Linux with CPython 3.11 or newer, `venv` and pip. The tunnel client opens a dual-stack IPv6 socket even for IPv4 destinations. Leave IPv6 socket support enabled on client machines. From the repository root, build the existing Goose example, install the optional adapter in `build/secure-venv` and generate a temporary local identity.
 
 ```sh
 ./build.sh
@@ -76,9 +76,9 @@ Both peers negotiate ALPN `goose-datagram-v1`. The gateway requires QUIC Retry a
 
 Each nonempty game packet travels in one QUIC DATAGRAM. Delivery and ordering remain best effort. Goose keeps its own sequence numbers and retries for reliable actions. Control-stream setup adds startup latency. Measure gameplay over the actual tunnel and network before sizing a deployment.
 
-A client tunnel serves one local UDP peer at a time. A matching Goose v1 BYE in either direction frees the local peer slot immediately. If the game process vanished, a fresh HELLO from a different port can take over after two seconds without local input. A previous game session can still occupy a server slot until its game timeout. Keep retrying the handshake or use your game's authorized reconnect logic.
+A client tunnel serves one local UDP peer at a time. It checks a Goose challenge against the current HELLO nonce, a WELCOME or REFUSE against the current JOIN token, and subsequent packets against the admitted player handle and token. It discards delayed replies from previous sessions, including when a relay keeps the same local port. A matching Goose v1 BYE in either direction frees the local peer slot immediately. If the game process vanished, a fresh HELLO from a different port can take over after two seconds without local input. A previous game session can still occupy a server slot until its game timeout. Keep retrying the handshake or use your game's authorized reconnect logic.
 
-SIGINT and SIGTERM close the private sockets and QUIC connections. The adapters print counters to stderr on shutdown. If the connection drops, restart the client tunnel and rejoin the game. An unclean disconnect can leave a credential busy until the QUIC idle timeout. A supervisor should use backoff and wait for `ready PORT` before restarting the game client.
+SIGINT and SIGTERM close the private sockets and QUIC connections. The client allows one second for final transport cleanup after requesting closure. The adapters print counters to stderr on shutdown. If the connection drops, restart the client tunnel and rejoin the game. An unclean disconnect can leave a credential busy until the QUIC idle timeout. A supervisor should use backoff and wait for `ready PORT` before restarting the game client.
 
 ## Operating limits
 
@@ -89,9 +89,12 @@ SIGINT and SIGTERM close the private sockets and QUIC connections. The adapters 
 | Timeouts | 8 seconds for setup, 60 seconds of QUIC inactivity |
 | Game traffic | 512 packets/s per direction per connection, burst of 128 |
 | Payload | 1–1,200 bytes including the game header. Larger packets are dropped whole |
-| Send backlog | Up to eight pending game datagrams per direction in the QUIC application queue. OS socket buffers are separate |
+| Outstanding game data | At most 128 game datagrams per direction without confirmation of transport progress, including in-flight data |
+| Early backpressure | Pause submissions on insufficient congestion credit, eight unresolved transmit stalls or a full adapter write buffer. The gateway shares its UDP write buffer across players |
 
-The adapter budgets 1,242 bytes of UDP payload for a full game packet with QUIC framing. On Linux, QUIC probes path capacity during setup. If either side cannot carry a full 1,200-byte game datagram, setup fails. A later path change can cause large frames to be dropped. Account for IP, UDP and any additional tunnel headers in the path MTU. Check path MTU and firewall rules if admission times out.
+The adapter needs **1,242 bytes of UDP payload** for a full game packet with QUIC framing. It checks negotiated limits and uses a fixed packet size ceiling. Active path MTU discovery is disabled. A successful handshake cannot guarantee delivery of full-size packets on every path. Account for IP, UDP and additional tunnel headers in the path MTU. Test full-size packets on the deployment network.
+
+The sender immediately tries to transmit each admitted datagram. It adds a QUIC PING after every four submissions and when a flush appears to stall. Acknowledgment of a marker releases credit for preceding frames in the same send queue. Only the game's own acknowledgment establishes reliable delivery. The stall counter uses aggregate path bytes as an estimate. After exhausting credit, the adapter drops game traffic and allows up to eight further markers at most once per second while submissions continue. If credit still fails to return it closes the connection.
 
 These caps bound application work per connection. They do not establish player capacity or replace upstream traffic filtering. Monitor CPU, socket drops, latency and the final `limited`, `denied` and `dropped` counters. The [core benchmark](performance.md) measures the direct game path. Run separate load tests with the gateway and your expected packet sizes.
 
@@ -112,4 +115,6 @@ Both scripts install dependencies and build missing Goose executables. The first
 
 For a longer encrypted match, try `./games.sh fps --players 8 --seconds 30 --secure --impaired` or `./games.sh rts --players 4 --units 4096 --secure`. Each player has its own tunnel and ephemeral credential. The [gameplay runner](performance.md#gameplay-workloads) verifies the complete saved replay too.
 
-Set `BUILD_DIR` consistently across scripts to change the build location. Set `PYTHON` for `setup.sh` to choose an interpreter. The installer uses only wheels and checks pinned package hashes in [requirements.txt](../secure/requirements.txt). For dependency updates, regenerate the lock from [requirements.in](../secure/requirements.in) using the command in the lock header, create a fresh environment and run the complete suite. The adapter uses two internal aioquic 1.10.0 fields, `_protocols` for admission limits and `_datagrams_pending` for queue bounds. Review both when changing versions.
+Set `BUILD_DIR` consistently across scripts to change the build location. Set `PYTHON` for `setup.sh` to choose an interpreter. The installer uses only wheels and checks pinned package hashes in [requirements.txt](../secure/requirements.txt). After upgrading an existing deployment, run `./secure/setup.sh` on both ends. The match runner and test scripts refresh their environment automatically when the lock changes.
+
+For dependency updates, regenerate the lock from [requirements.in](../secure/requirements.in) using the command in the lock header, create a fresh environment and run the complete suite. [The adapter](../secure/relay.py) depends on qh3 2.1.2 internals for the protocol table, connection lifecycle, negotiated parameters, active path counters and congestion credit. Check that the library still enqueues DATAGRAM and PING frames in order before changing versions.

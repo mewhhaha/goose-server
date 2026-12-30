@@ -216,6 +216,26 @@ fn delayed_actions() {
             assert(ok && !next.fire && next.jump && next.dy == 1);
         } else { assert(age == 0); }
     }
+
+    // The first trigger uses an obsolete life. The next valid trigger
+    // cannot be retired as redundant, even though both raw moves match.
+    var pending = sim::Peer {};
+    tx = inputs::Sender {};
+    for ack, i in [7, 8, 8] {
+        let _ = inputs::push(tx, if i < 2 { m } else { inputs::Move {} });
+        let n = inputs::encode(tx, packet[..], ack);
+        assert(sim::receive(pending, packet[..n], 103, cache, 0));
+    }
+    for i in 2 {
+        var t = turn(9 + i);
+        assert(sim::trim(pending, 2, 0) == 0);
+        assert(sim::advance(t, 0, pending, true, 103 + i, turns, 2) == i);
+        let move, valid = inputs::decode_move(t.commands[0].data[2..]);
+        assert(valid && move.fire == (i == 1) && move.jump == (i == 1));
+    }
+    assert(pending.queue.last.fire && pending.held_life == 2);
+    assert(sim::trim(pending, 3, 0) == 0);
+    assert(!pending.queue.last.fire && !pending.queue.last.jump);
 }
 
 fn private_snapshots() {

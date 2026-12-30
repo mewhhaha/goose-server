@@ -15,5 +15,5 @@ for game in "$@"; do
         "$here/../build.sh" "$here/../examples/$game.goose"
     fi
 done
-if [[ ! -x "$out/secure-venv/bin/python" ]]; then "$here/setup.sh"; fi
+"$here/setup.sh" --if-needed
 exec timeout 90 "$out/secure-venv/bin/python" -B -Werror "$here/test.py" "${tests[@]}"
